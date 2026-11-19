@@ -70,6 +70,7 @@ window.__ModuleLoader__.load({
       'pricing',
       'pricingOffPeakDays',
       'webApiPricing',
+      'webApiBilling',
       'toolGroups',
       'maxDetailRowsPerDay',
       'enableAutoRefresh',
@@ -145,6 +146,11 @@ window.__ModuleLoader__.load({
       searchPerThousand: 5,
       fetchPerThousand: 5,
       currency: 'CNY',
+    })
+    const DEFAULT_WEB_API_BILLING = Object.freeze({
+      search: 'api',
+      fetch: 'api',
+      countMode: 'query',
     })
 
     // M2.2 off-peak price override: each form field carries the optional
@@ -2117,7 +2123,11 @@ window.__ModuleLoader__.load({
       const ok = countNumber(value.ok)
       const failed = countNumber(value.failed)
       const total = countNumber(value.total) || ok + failed
-      return { ok, failed, total }
+      const counts = { ok, failed, total }
+      // Only expose `billable` when the Host sends it; a legacy Host keeps its
+      // historical observed-success count as the pricing unit.
+      if (Object.hasOwn(value, 'billable')) counts.billable = countNumber(value.billable)
+      return counts
     }
 
     /**
@@ -2144,6 +2154,9 @@ window.__ModuleLoader__.load({
           ok: search.ok + fetch.ok,
           failed: search.failed + fetch.failed,
           total: search.total + fetch.total,
+          ...(search.billable !== undefined || fetch.billable !== undefined
+            ? { billable: (search.billable ?? search.ok) + (fetch.billable ?? fetch.ok) }
+            : {}),
         }
       return {
         sessionId,
@@ -2199,6 +2212,9 @@ window.__ModuleLoader__.load({
           ok: search.ok + fetch.ok,
           failed: search.failed + fetch.failed,
           total: search.total + fetch.total,
+          ...(search.billable !== undefined || fetch.billable !== undefined
+            ? { billable: (search.billable ?? search.ok) + (fetch.billable ?? fetch.ok) }
+            : {}),
         }
       const cost = isPlainObject(value.cost) ? value.cost : {}
       const currency = typeof cost.currency === 'string' && cost.currency.trim().length > 0
@@ -2213,6 +2229,20 @@ window.__ModuleLoader__.load({
           currency,
           priced: cost.priced === true,
         },
+      }
+    }
+
+    /**
+     * Normalize the Host's Web API billing interpretation.
+     * @param {unknown} raw - `summary.webApi.billing` or config value.
+     * @returns {{search: string, fetch: string, countMode: string}} modes.
+     */
+    function normalizeWebApiBilling(raw) {
+      const value = isPlainObject(raw) ? raw : {}
+      return {
+        search: value.search === 'server' ? 'server' : 'api',
+        fetch: value.fetch === 'http' ? 'http' : 'api',
+        countMode: value.countMode === 'call' ? 'call' : 'query',
       }
     }
 
@@ -2239,6 +2269,9 @@ window.__ModuleLoader__.load({
           ok: search.ok + fetch.ok,
           failed: search.failed + fetch.failed,
           total: search.total + fetch.total,
+          ...(search.billable !== undefined || fetch.billable !== undefined
+            ? { billable: (search.billable ?? search.ok) + (fetch.billable ?? fetch.ok) }
+            : {}),
         }
       const cost = isPlainObject(value.cost) ? value.cost : {}
       const currency = typeof cost.currency === 'string' && cost.currency.trim().length > 0
@@ -2253,6 +2286,7 @@ window.__ModuleLoader__.load({
           currency,
           priced: cost.priced === true,
         },
+        billing: normalizeWebApiBilling(value.billing),
         bySession: normalizeWebApiSessions(value.bySession),
         unattributed: normalizeWebApiUnattributed(value.unattributed),
       }
@@ -2423,6 +2457,7 @@ window.__ModuleLoader__.load({
       const search = { ok: 0, failed: 0, total: 0 }
       const fetch = { ok: 0, failed: 0, total: 0 }
       const calls = { ok: 0, failed: 0, total: 0 }
+      let hasBillable = false
       let cost = null
       for (const row of rows) {
         search.ok += row.search.ok
@@ -2434,12 +2469,24 @@ window.__ModuleLoader__.load({
         calls.ok += row.calls.ok
         calls.failed += row.calls.failed
         calls.total += row.calls.total
+        if (row.search.billable !== undefined || row.fetch.billable !== undefined) {
+          hasBillable = true
+          search.billable = (search.billable ?? 0) + (row.search.billable ?? row.search.ok)
+          fetch.billable = (fetch.billable ?? 0) + (row.fetch.billable ?? row.fetch.ok)
+          calls.billable = (calls.billable ?? 0) + (row.calls.billable ?? row.calls.ok)
+        }
         if (row.cost !== null) cost = mergeSubtreeCost(cost, row.cost)
+      }
+      if (!hasBillable) {
+        delete search.billable
+        delete fetch.billable
+        delete calls.billable
       }
       return {
         search,
         fetch,
         calls,
+        billing: normalized.billing,
         cost: cost === null
           ? { amount: 0, currency: DEFAULT_WEB_API_PRICING.currency, priced: false }
           : { amount: cost.amount, currency: cost.currency, priced: cost.priced === true },
@@ -2907,6 +2954,7 @@ window.__ModuleLoader__.load({
         : ''
       const toolGroups = isPlainObject(value.toolGroups) ? value.toolGroups : DEFAULT_TOOL_GROUPS
       const webApiPricing = isPlainObject(value.webApiPricing) ? value.webApiPricing : {}
+      const webApiBilling = normalizeWebApiBilling(value.webApiBilling)
       return {
         dataDir: asText(value.dataDir),
         retainRequestDays: asText(value.retainRequestDays === undefined ? 30 : value.retainRequestDays),
@@ -2923,6 +2971,9 @@ window.__ModuleLoader__.load({
         webApiCurrency: asText(webApiPricing.currency === undefined
           ? DEFAULT_WEB_API_PRICING.currency
           : webApiPricing.currency),
+        webApiSearchBilling: webApiBilling.search,
+        webApiFetchBilling: webApiBilling.fetch,
+        webApiCountMode: webApiBilling.countMode,
         toolGroupsText: safeJson(toolGroups),
         maxDetailRowsPerDay: asText(value.maxDetailRowsPerDay === undefined ? 200000 : value.maxDetailRowsPerDay),
         enableAutoRefresh: value.enableAutoRefresh === true,
@@ -3246,6 +3297,13 @@ window.__ModuleLoader__.load({
           fetchPerThousand: fetchRate,
           currency: webApiCurrency,
         }
+      }
+      if (configInfo === null || configInfo === undefined || configFieldSupported(configInfo, 'webApiBilling')) {
+        patch.webApiBilling = normalizeWebApiBilling({
+          search: source.webApiSearchBilling,
+          fetch: source.webApiFetchBilling,
+          countMode: source.webApiCountMode,
+        })
       }
 
       const toolGroupsResult = validateAdvancedJson(source.toolGroupsText)
@@ -3674,6 +3732,10 @@ window.__ModuleLoader__.load({
         'card.webApiUnattributed': 'Unattributed {count}',
         'card.webApiCost': 'Estimated {amount} {currency}',
         'card.webApiNoBillable': 'No billable calls',
+        'card.webApiBillable': 'Billable {count} request(s)',
+        'card.webApiServerSearch': 'Search: server-side tool, no per-search charge',
+        'card.webApiHttpFetch': 'Fetch: direct HTTP, no Fetch API charge',
+        'card.webApiNotBilled': 'No separate DeepSeek web API charge',
         'card.estimatedShare': '{percent} estimated',
         'card.valueUnavailable': '—',
 
@@ -3778,7 +3840,7 @@ window.__ModuleLoader__.load({
         'table.sessions.topHint': 'Top {count} sessions by measured tokens in this range; totals include child sessions',
         'table.webApiSessions.title': 'Search & fetch sessions',
         'table.webApiSessions.topTitle': 'Search & fetch sessions · Top {count}',
-        'table.webApiSessions.hint': 'Sorted by observed search/fetch calls in this range; data comes from Host-observed web_search / web_fetch tool calls',
+        'table.webApiSessions.hint': 'Sorted by observed web_search/web_fetch calls in this range; billable units use non-empty search results and HTTP 200 fetches with a body',
         'table.webApiSessions.search': 'Search',
         'table.webApiSessions.fetch': 'Fetch',
         'table.webApiSessions.unattributed': 'Unattributed (pre-M2.5 totals)',
@@ -3914,7 +3976,7 @@ window.__ModuleLoader__.load({
         'footnote.costBreakdown': 'By currency: {breakdown}; amounts are shown per currency and never summed.',
         'footnote.costCurrencyItem': '{currency} {amount} (unpriced {count})',
         'footnote.costDetailIncomplete': 'Some historical days keep only daily totals because their detail rows aged out, so per-source, per-session, and per-model cost is incomplete.',
-        'footnote.webApi': 'Search & fetch counts come from the observed web_search and web_fetch tool calls in this range; a successful call is billable under the provider\'s per-request pricing, while failed calls are counted but not billed. Amounts are estimates at the configured per-1,000 rates and provider-side billing may differ (for example a provider may bundle search into model turns; one tool call can issue several queries and is counted once here).',
+        'footnote.webApi': 'Search & fetch counts come from the observed web_search and web_fetch tool calls. Billing counts only a search with non-empty results and a fetch with HTTP 200 and a body; one web_search call may contain several queries, each a separate Search API request. Server-side search and direct HTTP fetch have no per-request DeepSeek charge. Amounts are estimates at the configured per-1,000 rates, and provider-side billing may still differ.',
         'footnote.retention': 'Data since {since}. Request detail is kept for {requestDays} days; daily aggregates for {dailyDays} days.',
         'footnote.retentionUnknown': 'Retention settings are not available yet.',
         'footnote.readOnly': 'The data directory is read-only; live calls are still observed but new records cannot be written.',
@@ -4038,11 +4100,23 @@ window.__ModuleLoader__.load({
         'config.pricing.offPeakDaysPlaceholder': `2026-10-01
 2026-12-25`,
         'config.pricing.priceVersion': 'Price version (optional)',
-        'config.webApiPricing.hint': 'Official default: 5 CNY per 1,000 successful requests. Amounts are estimates from observed tool calls, not a provider bill.',
-        'config.webApiPricing.searchPerThousand': 'Search price / 1,000 calls',
-        'config.webApiPricing.fetchPerThousand': 'Fetch price / 1,000 calls',
+        'config.webApiPricing.hint': 'Official default: 5 CNY per 1,000 billable requests. Search counts only non-empty results; fetch counts only HTTP 200 with a body. Amounts are estimates, not a provider bill.',
+        'config.webApiPricing.searchPerThousand': 'Search price / 1,000 requests',
+        'config.webApiPricing.fetchPerThousand': 'Fetch price / 1,000 requests',
         'config.webApiPricing.currency': 'Currency',
         'config.webApiPricing.currencyHint': 'Currency code shown with the estimate (for example CNY).',
+        'config.webApiBilling.search': 'Search billing',
+        'config.webApiBilling.searchHint': 'How web_search is billed by DeepSeek.',
+        'config.webApiBilling.searchApi': 'DeepSeek Search API (per request)',
+        'config.webApiBilling.searchServer': 'Server-side search (no per-search charge)',
+        'config.webApiBilling.fetch': 'Fetch billing',
+        'config.webApiBilling.fetchHint': 'How web_fetch is billed by DeepSeek.',
+        'config.webApiBilling.fetchApi': 'DeepSeek Fetch API (per request)',
+        'config.webApiBilling.fetchHttp': 'Direct HTTP fetch (no Fetch API charge)',
+        'config.webApiBilling.countMode': 'Search counting',
+        'config.webApiBilling.countModeHint': 'One web_search call can contain several queries; each is a separate Search API request.',
+        'config.webApiBilling.countQuery': 'Count distinct queries',
+        'config.webApiBilling.countCall': 'Count tool calls',
         'config.advanced.toolGroups': 'Tool groups JSON',
         'config.advanced.diagnostics': 'Diagnostics',
         'config.unknownField': 'Unknown configuration field',
@@ -4151,7 +4225,11 @@ window.__ModuleLoader__.load({
         'card.webApiFailed': '失败 {count}',
         'card.webApiUnattributed': '未归因 {count}',
         'card.webApiCost': '估算 {amount} {currency}',
-        'card.webApiNoBillable': '未产生成功调用',
+        'card.webApiNoBillable': '未产生可计费调用',
+        'card.webApiBillable': '可计费 {count} 次请求',
+        'card.webApiServerSearch': '搜索：服务端工具，不单独计费',
+        'card.webApiHttpFetch': '抓取：直接抓取，不单独计费',
+        'card.webApiNotBilled': '不产生 DeepSeek 搜索/抓取单独费用',
         'card.estimatedShare': '其中 {percent} 为估算',
         'card.valueUnavailable': '—',
 
@@ -4256,7 +4334,7 @@ window.__ModuleLoader__.load({
         'table.sessions.topHint': '该范围内实测 Token 前 {count} 的会话；行内数值含全部子会话',
         'table.webApiSessions.title': '搜索 / 抓取会话',
         'table.webApiSessions.topTitle': '搜索 / 抓取会话 · Top {count}',
-        'table.webApiSessions.hint': '按该范围内的搜索/抓取调用排序；数据来自 Host 观测的 web_search / web_fetch 工具调用',
+        'table.webApiSessions.hint': '按该范围内的 web_search / web_fetch 调用排序；计费单位只计有结果的搜索与 HTTP 200 且有正文的抓取',
         'table.webApiSessions.search': '搜索',
         'table.webApiSessions.fetch': '抓取',
         'table.webApiSessions.unattributed': '未归因（升级前仅总量）',
@@ -4392,7 +4470,7 @@ window.__ModuleLoader__.load({
         'footnote.costBreakdown': '按币种：{breakdown}；金额分币种展示、不做合并。',
         'footnote.costCurrencyItem': '{currency} {amount}（未定价 {count}）',
         'footnote.costDetailIncomplete': '部分历史日期只剩日聚合总量、明细已过保留期，因此按来源/会话/模型的费用不完整。',
-        'footnote.webApi': '搜索 / 抓取次数来自该范围内观测到的 web_search / web_fetch 工具调用；成功调用按供应商的按次定价计费，失败调用只计数、不计费。金额是按配置的每千次单价估算的，供应商侧实际账单可能不同（例如供应商把搜索打包进模型调用；一次工具调用可能包含多个查询，这里按一次计）。',
+        'footnote.webApi': '搜索 / 抓取次数来自观测到的 web_search / web_fetch 工具调用。计费只计有结果的搜索与 HTTP 200 且有正文的抓取；一次 web_search 可包含多个 query，每个 query 是一次独立的 Search API 请求。服务端搜索与直接 HTTP 抓取不产生按次费用。金额按配置的每千次单价估算，供应商侧实际账单仍可能不同。',
         'footnote.retention': '数据自 {since} 起。明细保留 {requestDays} 天，日聚合保留 {dailyDays} 天。',
         'footnote.retentionUnknown': '保留期信息暂不可用。',
         'footnote.readOnly': '数据目录处于只读状态；宿主仍会观察调用，但新记录无法写入。',
@@ -4516,11 +4594,23 @@ window.__ModuleLoader__.load({
         'config.pricing.offPeakDaysPlaceholder': `2026-10-01
 2026-12-25`,
         'config.pricing.priceVersion': '价格版本（可选）',
-        'config.webApiPricing.hint': '官方默认 5 元 / 1000 次成功请求；金额按观测到的工具调用估算，不代表 provider 账单。',
-        'config.webApiPricing.searchPerThousand': '搜索单价 / 千次',
-        'config.webApiPricing.fetchPerThousand': '抓取单价 / 千次',
+        'config.webApiPricing.hint': '官方默认 5 元 / 1000 次可计费请求；搜索只计有结果的请求，抓取只计 HTTP 200 且有正文的请求。金额为估算，不代表 provider 账单。',
+        'config.webApiPricing.searchPerThousand': '搜索单价 / 千次请求',
+        'config.webApiPricing.fetchPerThousand': '抓取单价 / 千次请求',
         'config.webApiPricing.currency': '币种',
         'config.webApiPricing.currencyHint': '估算金额旁的币种代码（如 CNY）。',
+        'config.webApiBilling.search': '搜索计费方式',
+        'config.webApiBilling.searchHint': 'web_search 对应的 DeepSeek 计费模式。',
+        'config.webApiBilling.searchApi': 'DeepSeek Search API（按请求）',
+        'config.webApiBilling.searchServer': '服务端搜索（不单独计费）',
+        'config.webApiBilling.fetch': '抓取计费方式',
+        'config.webApiBilling.fetchHint': 'web_fetch 对应的 DeepSeek 计费模式。',
+        'config.webApiBilling.fetchApi': 'DeepSeek Fetch API（按请求）',
+        'config.webApiBilling.fetchHttp': '直接抓取（不产生 Fetch API 费用）',
+        'config.webApiBilling.countMode': '搜索计数方式',
+        'config.webApiBilling.countModeHint': '一次 web_search 可包含多个 query，每个 query 是一次独立的 Search API 请求。',
+        'config.webApiBilling.countQuery': '按不同 query 数',
+        'config.webApiBilling.countCall': '按工具调用数',
         'config.advanced.toolGroups': '工具分组 JSON',
         'config.advanced.diagnostics': '诊断',
         'config.unknownField': '未知配置项',
@@ -6874,6 +6964,12 @@ window.__ModuleLoader__.load({
      */
     function webApiSummaryCardModel(t, webApi) {
       const failed = webApi.calls.failed
+      const billing = normalizeWebApiBilling(webApi.billing)
+      const billable = Object.hasOwn(webApi.calls, 'billable')
+        ? countNumber(webApi.calls.billable)
+        : webApi.search.billable !== undefined || webApi.fetch.billable !== undefined
+          ? (webApi.search.billable ?? webApi.search.ok) + (webApi.fetch.billable ?? webApi.fetch.ok)
+          : countNumber(webApi.calls.ok)
       const unattributed = isPlainObject(webApi.unattributed) ? webApi.unattributed : null
       const unattributedCalls = isPlainObject(unattributed?.calls)
         ? countNumber(unattributed.calls.total)
@@ -6885,15 +6981,22 @@ window.__ModuleLoader__.load({
         }),
       ]
       if (failed > 0) lines.push(t('card.webApiFailed', { count: formatTokens(failed) }))
+      if (billable > 0) lines.push(t('card.webApiBillable', { count: formatTokens(billable) }))
+      if (billing.search === 'server') lines.push(t('card.webApiServerSearch'))
+      if (billing.fetch === 'http') lines.push(t('card.webApiHttpFetch'))
       if (unattributedCalls > 0) {
         lines.push(t('card.webApiUnattributed', { count: formatTokens(unattributedCalls) }))
       }
-      lines.push(webApi.cost.priced
-        ? t('card.webApiCost', {
+      if (webApi.cost.priced) {
+        lines.push(t('card.webApiCost', {
           amount: formatCostAmount(webApi.cost.amount),
           currency: webApi.cost.currency,
-        })
-        : t('card.webApiNoBillable'))
+        }))
+      } else if (webApi.calls.ok > 0 && (billing.search === 'server' || billing.fetch === 'http')) {
+        lines.push(t('card.webApiNotBilled'))
+      } else {
+        lines.push(t('card.webApiNoBillable'))
+      }
       return {
         key: 'webApi',
         label: t('card.webApi'),
@@ -8145,6 +8248,7 @@ window.__ModuleLoader__.load({
       const webApiSearchError = findFieldError(errors, 'webApiPricing.searchPerThousand')
       const webApiFetchError = findFieldError(errors, 'webApiPricing.fetchPerThousand')
       const webApiCurrencyError = findFieldError(errors, 'webApiPricing.currency')
+      const webApiBillingSupported = configFieldSupported(configInfo, 'webApiBilling')
       const renderWebApi = () => h('section', {
         key: 'webApiPricing',
         style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
@@ -8209,6 +8313,59 @@ window.__ModuleLoader__.load({
           onChange: event => updateWebApi('webApiCurrency', 'webApiPricing.currency', event.target.value),
           style: INPUT_STYLE,
         })),
+        h('div', {
+          key: 'modes',
+          style: { display: webApiBillingSupported ? 'grid' : 'none', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 },
+        }, webApiBillingSupported ? [
+          h(FieldShell, {
+            key: 'searchBilling',
+            t,
+            label: t('config.webApiBilling.search'),
+            hint: t('config.webApiBilling.searchHint'),
+            htmlFor: `${NAMESPACE}-webApiSearchBilling`,
+          }, h('select', {
+            id: `${NAMESPACE}-webApiSearchBilling`,
+            value: form.webApiSearchBilling,
+            disabled: !editable,
+            onChange: event => updateWebApi('webApiSearchBilling', 'webApiBilling.search', event.target.value),
+            style: INPUT_STYLE,
+          }, [
+            h('option', { key: 'api', value: 'api' }, t('config.webApiBilling.searchApi')),
+            h('option', { key: 'server', value: 'server' }, t('config.webApiBilling.searchServer')),
+          ])),
+          h(FieldShell, {
+            key: 'fetchBilling',
+            t,
+            label: t('config.webApiBilling.fetch'),
+            hint: t('config.webApiBilling.fetchHint'),
+            htmlFor: `${NAMESPACE}-webApiFetchBilling`,
+          }, h('select', {
+            id: `${NAMESPACE}-webApiFetchBilling`,
+            value: form.webApiFetchBilling,
+            disabled: !editable,
+            onChange: event => updateWebApi('webApiFetchBilling', 'webApiBilling.fetch', event.target.value),
+            style: INPUT_STYLE,
+          }, [
+            h('option', { key: 'api', value: 'api' }, t('config.webApiBilling.fetchApi')),
+            h('option', { key: 'http', value: 'http' }, t('config.webApiBilling.fetchHttp')),
+          ])),
+        ] : []),
+        webApiBillingSupported ? h(FieldShell, {
+          key: 'countMode',
+          t,
+          label: t('config.webApiBilling.countMode'),
+          hint: t('config.webApiBilling.countModeHint'),
+          htmlFor: `${NAMESPACE}-webApiCountMode`,
+        }, h('select', {
+          id: `${NAMESPACE}-webApiCountMode`,
+          value: form.webApiCountMode,
+          disabled: !editable,
+          onChange: event => updateWebApi('webApiCountMode', 'webApiBilling.countMode', event.target.value),
+          style: INPUT_STYLE,
+        }, [
+          h('option', { key: 'query', value: 'query' }, t('config.webApiBilling.countQuery')),
+          h('option', { key: 'call', value: 'call' }, t('config.webApiBilling.countCall')),
+        ])) : null,
       ])
 
       const toolGroupsError = findFieldError(errors, 'toolGroups')
@@ -9474,6 +9631,7 @@ window.__ModuleLoader__.load({
         locales: LOCALE,
         configFieldOrder: CONFIG_FIELD_ORDER,
         defaultWebApiPricing: DEFAULT_WEB_API_PRICING,
+        defaultWebApiBilling: DEFAULT_WEB_API_BILLING,
         numericRules: NUMERIC_RULES,
         isValidTab,
         readStoredTab,

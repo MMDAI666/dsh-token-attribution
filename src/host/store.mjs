@@ -200,8 +200,8 @@ const UNKNOWN_WEB_API_SESSION = 'unknown'
  */
 function createWebApiSession() {
   return {
-    search: { ok: 0, failed: 0 },
-    fetch: { ok: 0, failed: 0 },
+    search: { ok: 0, failed: 0, billable: 0 },
+    fetch: { ok: 0, failed: 0, billable: 0 },
   }
 }
 
@@ -218,8 +218,8 @@ export function createWebApiDay(day) {
   return {
     v: 1,
     day,
-    search: { ok: 0, failed: 0 },
-    fetch: { ok: 0, failed: 0 },
+    search: { ok: 0, failed: 0, billable: 0 },
+    fetch: { ok: 0, failed: 0, billable: 0 },
     sessions: Object.create(null),
   }
 }
@@ -256,13 +256,13 @@ function resolveWebApiSessionBucket(sessions, requested) {
 
 /**
  * Create empty public web API counters.
- * @returns {{search: {ok: number, failed: number, total: number}, fetch: {ok: number, failed: number, total: number}, calls: {ok: number, failed: number, total: number}}} empty counters.
+ * @returns {{search: {ok: number, failed: number, total: number, billable: number}, fetch: {ok: number, failed: number, total: number, billable: number}, calls: {ok: number, failed: number, total: number, billable: number}}} empty counters.
  */
 function emptyWebApiCounters() {
   return {
-    search: { ok: 0, failed: 0, total: 0 },
-    fetch: { ok: 0, failed: 0, total: 0 },
-    calls: { ok: 0, failed: 0, total: 0 },
+    search: { ok: 0, failed: 0, total: 0, billable: 0 },
+    fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+    calls: { ok: 0, failed: 0, total: 0, billable: 0 },
   }
 }
 
@@ -271,9 +271,10 @@ function emptyWebApiCounters() {
  * @param {string} currency - configured currency label.
  * @returns {{search: {ok: number, failed: number, total: number}, fetch: {ok: number, failed: number, total: number}, calls: {ok: number, failed: number, total: number}, bySession: object[], unattributed: {search: {ok: number, failed: number, total: number}, fetch: {ok: number, failed: number, total: number}, calls: {ok: number, failed: number, total: number}, cost: {amount: number, currency: string, priced: boolean}}, cost: {amount: number, currency: string, priced: boolean}}} empty block.
  */
-function emptyWebApiSummary(currency) {
+function emptyWebApiSummary(currency, billing = { search: 'api', fetch: 'api', countMode: 'query' }) {
   return {
     ...emptyWebApiCounters(),
+    billing: { ...billing },
     bySession: [],
     unattributed: {
       ...emptyWebApiCounters(),
@@ -834,6 +835,11 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
     currency: typeof config?.webApiPricing?.currency === 'string' && config.webApiPricing.currency.length > 0
       ? config.webApiPricing.currency
       : DEFAULT_WEB_API_PRICING.currency,
+  }
+  const webApiBilling = {
+    search: config?.webApiBilling?.search === 'server' ? 'server' : 'api',
+    fetch: config?.webApiBilling?.fetch === 'http' ? 'http' : 'api',
+    countMode: config?.webApiBilling?.countMode === 'call' ? 'call' : 'query',
   }
 
   const stateRoot = path.join(dshHome, 'token-attribution', 'state', profileName)
@@ -1924,6 +1930,9 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
       const source = value[tool] !== null && typeof value[tool] === 'object' ? value[tool] : {}
       entry[tool].ok = num(source.ok)
       entry[tool].failed = num(source.failed)
+      // Files written before billable-units existed fall back to observed
+      // successes, preserving the historical per-call estimate.
+      entry[tool].billable = Object.hasOwn(source, 'billable') ? num(source.billable) : entry[tool].ok
     }
     // Session entries are auxiliary: one malformed bucket is normalized to
     // zeros rather than dropping the whole day (whose totals are authoritative).
@@ -1936,6 +1945,9 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
           : {}
         session[tool].ok = num(toolCounters.ok)
         session[tool].failed = num(toolCounters.failed)
+        session[tool].billable = Object.hasOwn(toolCounters, 'billable')
+          ? num(toolCounters.billable)
+          : session[tool].ok
       }
       entry.sessions[sessionId] = session
     }
@@ -1960,7 +1972,7 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
    *
    * A read-only store (foreign lock, corrupt pointer) skips the write entirely.
    * Failures are contained and reported; they never reach the tool pipeline.
-   * @param {{ts?: number, tool: 'search'|'fetch', ok?: boolean, sessionId?: unknown}} call - observed call.
+   * @param {{ts?: number, tool: 'search'|'fetch', ok?: boolean, billable?: number, sessionId?: unknown}} call - observed call.
    * @returns {boolean} true when the counter was persisted.
    */
   function recordWebApiCall(call) {
@@ -1973,13 +1985,17 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
       if (!isValidDayKey(day)) return false
       const entry = loadWebApiDay(day) ?? createWebApiDay(day)
       const outcome = call?.ok === true ? 'ok' : 'failed'
+      const requestedUnits = Number.isFinite(call?.billable) ? Math.max(0, Math.floor(call.billable)) : 1
+      const billable = outcome === 'ok' ? requestedUnits : 0
       entry[tool][outcome] += 1
+      entry[tool].billable += billable
       const bucket = resolveWebApiSessionBucket(entry.sessions, webApiSessionKey(call?.sessionId))
       if (bucket.overflowed && !webApiSessionOverflowReported.has(day)) {
         webApiSessionOverflowReported.add(day)
         report(`webapi/${day}.json holds ${MAX_WEB_API_SESSIONS} session buckets; further sessions are counted as "${UNKNOWN_WEB_API_SESSION}"`)
       }
       entry.sessions[bucket.key][tool][outcome] += 1
+      entry.sessions[bucket.key][tool].billable += billable
       atomicWriteFileSync(webApiPath(day), JSON.stringify(entry))
       return true
     } catch (error) {
@@ -2024,6 +2040,7 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
       for (const tool of WEB_API_TOOLS) {
         result[tool].ok += entry[tool].ok
         result[tool].failed += entry[tool].failed
+        result[tool].billable += entry[tool].billable
       }
       for (const [sessionId, counters] of mapEntries(entry.sessions)) {
         let target = sessionTotals.get(sessionId)
@@ -2034,6 +2051,7 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
         for (const tool of WEB_API_TOOLS) {
           target[tool].ok += num(counters?.[tool]?.ok)
           target[tool].failed += num(counters?.[tool]?.failed)
+          target[tool].billable += num(counters?.[tool]?.billable)
         }
       }
     }
@@ -2041,31 +2059,36 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
       result[tool].total = result[tool].ok + result[tool].failed
       result.calls.ok += result[tool].ok
       result.calls.failed += result[tool].failed
+      result.calls.billable += result[tool].billable
     }
     result.calls.total = result.calls.ok + result.calls.failed
     // Attribute exactly the calls the complete session map accounts for. This
     // runs before `bySession` is capped so rows dropped by the cap stay
     // attributed and never inflate the unattributed remainder.
-    const attributed = { search: { ok: 0, failed: 0 }, fetch: { ok: 0, failed: 0 } }
+    const attributed = { search: { ok: 0, failed: 0, billable: 0 }, fetch: { ok: 0, failed: 0, billable: 0 } }
     for (const entry of sessionTotals.values()) {
       for (const tool of WEB_API_TOOLS) {
         attributed[tool].ok += entry[tool].ok
         attributed[tool].failed += entry[tool].failed
+        attributed[tool].billable += entry[tool].billable
       }
     }
     const unattributed = emptyWebApiCounters()
     for (const tool of WEB_API_TOOLS) {
       unattributed[tool].ok = result[tool].ok - attributed[tool].ok
       unattributed[tool].failed = result[tool].failed - attributed[tool].failed
+      unattributed[tool].billable = result[tool].billable - attributed[tool].billable
       unattributed[tool].total = unattributed[tool].ok + unattributed[tool].failed
       unattributed.calls.ok += unattributed[tool].ok
       unattributed.calls.failed += unattributed[tool].failed
+      unattributed.calls.billable += unattributed[tool].billable
     }
     unattributed.calls.total = unattributed.calls.ok + unattributed.calls.failed
     const sessions = [...sessionTotals.values()].map(entry => {
       for (const tool of WEB_API_TOOLS) entry[tool].total = entry[tool].ok + entry[tool].failed
       entry.calls.ok = entry.search.ok + entry.fetch.ok
       entry.calls.failed = entry.search.failed + entry.fetch.failed
+      entry.calls.billable = entry.search.billable + entry.fetch.billable
       entry.calls.total = entry.calls.ok + entry.calls.failed
       return {
         sessionId: entry.sessionId,
@@ -2092,12 +2115,12 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
    * @returns {{amount: number, currency: string, priced: boolean}} estimate.
    */
   function webApiCost(counts) {
-    const search = round(num(counts?.search?.ok) * webApiPricing.searchPerThousand / 1000, 6)
-    const fetch = round(num(counts?.fetch?.ok) * webApiPricing.fetchPerThousand / 1000, 6)
+    const search = round(num(counts?.search?.billable) * webApiPricing.searchPerThousand / 1000, 6)
+    const fetch = round(num(counts?.fetch?.billable) * webApiPricing.fetchPerThousand / 1000, 6)
     return {
       amount: round(search + fetch, 6),
       currency: webApiPricing.currency,
-      priced: num(counts?.search?.ok) + num(counts?.fetch?.ok) > 0,
+      priced: num(counts?.search?.billable) + num(counts?.fetch?.billable) > 0,
     }
   }
 
@@ -2373,10 +2396,10 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
   function attachWebApiSummary(summary) {
     try {
       const webApi = readWebApi({ from: summary.range.from, to: summary.range.to })
-      summary.webApi = { ...webApi, cost: webApiCost(webApi) }
+      summary.webApi = { ...webApi, billing: { ...webApiBilling }, cost: webApiCost(webApi) }
     } catch (error) {
       report(`web API summary failed: ${error instanceof Error ? error.message : String(error)}`)
-      summary.webApi = emptyWebApiSummary(webApiPricing.currency)
+      summary.webApi = emptyWebApiSummary(webApiPricing.currency, webApiBilling)
     }
   }
 
@@ -2641,6 +2664,7 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
         for (const tool of WEB_API_TOOLS) {
           target[tool].ok += num(counters?.[tool]?.ok)
           target[tool].failed += num(counters?.[tool]?.failed)
+          target[tool].billable += num(counters?.[tool]?.billable)
         }
       }
     }
@@ -2650,9 +2674,11 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
         entry[tool].total = entry[tool].ok + entry[tool].failed
         totals[tool].ok += entry[tool].ok
         totals[tool].failed += entry[tool].failed
+        totals[tool].billable += entry[tool].billable
       }
       entry.calls.ok = entry.search.ok + entry.fetch.ok
       entry.calls.failed = entry.search.failed + entry.fetch.failed
+      entry.calls.billable = entry.search.billable + entry.fetch.billable
       entry.calls.total = entry.calls.ok + entry.calls.failed
       rows.push({
         sessionId: entry.sessionId,
@@ -2665,6 +2691,7 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
     for (const tool of WEB_API_TOOLS) totals[tool].total = totals[tool].ok + totals[tool].failed
     totals.calls.ok = totals.search.ok + totals.fetch.ok
     totals.calls.failed = totals.search.failed + totals.fetch.failed
+    totals.calls.billable = totals.search.billable + totals.fetch.billable
     totals.calls.total = totals.calls.ok + totals.calls.failed
     rows.sort((left, right) => (right.calls.total - left.calls.total)
       || (right.search.total - left.search.total)
@@ -2736,6 +2763,7 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
     // `summary` keeps the `readSummary` shape, so its Web API block stays
     // present but restricted; the range `unattributed` remainder is excluded
     // (it belongs to no session) and therefore reads as zero here.
+    webApi = { ...webApi, billing: { ...webApiBilling } }
     summary.webApi = {
       ...webApi,
       unattributed: {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { installWebApiObserver } from '../src/host/webapi.mjs'
+import { billableWebApiUnits, installWebApiObserver, searchQueryCount } from '../src/host/webapi.mjs'
 
 /**
  * Build a minimal fake Cordis context that records `ctx.on` registrations.
@@ -246,4 +246,55 @@ test('a missing store method is tolerated', () => {
   const second = createFakeContext()
   installWebApiObserver(second.ctx, { store: {} })
   assert.doesNotThrow(() => second.registrations[0].listener({ name: 'web_search' }, {}))
+})
+test('billable units follow result content, HTTP status, query count and billing mode', () => {
+  const exec = { arguments: { queries: ['alpha', 'beta', 'alpha', '   '] } }
+  assert.equal(searchQueryCount(exec), 2)
+  assert.equal(searchQueryCount({ arguments: { queries: ['a', ' a '] } }), 2, 'only exact duplicates are collapsed')
+  assert.equal(searchQueryCount({ arguments: { queries: 'not-an-array' } }), 1)
+  assert.equal(searchQueryCount(undefined), 1)
+
+  const searchBilling = { search: 'api', fetch: 'api', countMode: 'query' }
+  const sourced = { isError: false, meta: { sources: [{ url: 'https://example.test/a' }] } }
+  assert.equal(billableWebApiUnits('search', exec, sourced, searchBilling), 2, 'one query is one billable request')
+  assert.equal(billableWebApiUnits('search', exec, sourced, { ...searchBilling, countMode: 'call' }), 1, 'call mode keeps the legacy unit')
+  assert.equal(billableWebApiUnits('search', exec, { isError: false, meta: { sources: [] } }, searchBilling), 0, 'empty results are not billable')
+  assert.equal(billableWebApiUnits('search', exec, { isError: false, value: { sources: [{ url: 'https://example.test/b' }] } }, searchBilling), 2, 'value.sources is a fallback result shape')
+  assert.equal(billableWebApiUnits('search', exec, { isError: true }, searchBilling), 0, 'failed calls are not billable')
+  assert.equal(billableWebApiUnits('search', exec, sourced, { ...searchBilling, search: 'server' }), 0, 'server-side search has no per-search charge')
+
+  const fetchBilling = { search: 'api', fetch: 'api', countMode: 'query' }
+  assert.equal(billableWebApiUnits('fetch', {}, { isError: false, value: { statusCode: 200, body: { kind: 'text', content: 'ok' } } }, fetchBilling), 1)
+  assert.equal(billableWebApiUnits('fetch', {}, { isError: false, value: { statusCode: 200, body: '<html>ok</html>' } }, fetchBilling), 1, 'legacy string body is accepted')
+  assert.equal(billableWebApiUnits('fetch', {}, { isError: false, value: { statusCode: 200, body: { kind: 'html', content: '   ' } } }, fetchBilling), 0, 'empty body is not billable')
+  assert.equal(billableWebApiUnits('fetch', {}, { isError: false, value: { statusCode: 200, body: '' } }, fetchBilling), 0, 'empty string body is not billable')
+  assert.equal(billableWebApiUnits('fetch', {}, { isError: false, value: { statusCode: 200 } }, fetchBilling), 1, 'a result without a body falls back to its 200 status')
+  assert.equal(billableWebApiUnits('fetch', {}, { isError: false, meta: { statusCode: 200 } }, fetchBilling), 1, 'meta-only fetch keeps the status fallback')
+  assert.equal(billableWebApiUnits('fetch', {}, { isError: false, value: { statusCode: 404, body: { kind: 'text', content: 'missing' } } }, fetchBilling), 0, 'a non-2xx result is not billable')
+  assert.equal(billableWebApiUnits('fetch', {}, { isError: false, value: { statusCode: 200, body: { kind: 'text', content: 'ok' } } }, { ...fetchBilling, fetch: 'http' }), 0, 'direct HTTP fetch has no Fetch API charge')
+  assert.equal(billableWebApiUnits('other', {}, sourced, searchBilling), 0)
+})
+
+test('the observer records billable units from search/fetch result metadata', () => {
+  const { ctx, registrations } = createFakeContext()
+  const calls = []
+  installWebApiObserver(ctx, {
+    store: { recordWebApiCall: call => calls.push(call) },
+    billing: { search: 'api', fetch: 'api', countMode: 'query' },
+  })
+  const listener = registrations[0].listener
+  listener(
+    { name: 'web_search', arguments: { queries: ['a', 'b'] }, agent: { session: { id: 's1' } } },
+    { isError: false, meta: { sources: [{ url: 'https://example.test/a' }] } },
+  )
+  listener(
+    { name: 'web_fetch', agent: { session: { id: 's1' } } },
+    { isError: false, value: { statusCode: 200, body: { kind: 'text', content: 'page' } } },
+  )
+  listener({ name: 'web_fetch' }, { isError: false, value: { statusCode: 404, body: { kind: 'text', content: 'missing' } } })
+  assert.deepEqual(calls.map(call => [call.tool, call.ok, call.billable]), [
+    ['search', true, 2],
+    ['fetch', true, 1],
+    ['fetch', true, 0],
+  ])
 })

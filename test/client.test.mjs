@@ -96,7 +96,7 @@ test('module loader id and plugin shape', () => {
   ]) {
     assert.equal(typeof plugin.__test[helper], 'function', `${helper} is exported for tests`)
   }
-  assert.equal(plugin.__test.configFieldOrder.length, 13, 'the M2.6 Config has 13 fields')
+  assert.equal(plugin.__test.configFieldOrder.length, 14, 'the M5 Config has 14 fields')
 })
 
 test('client source requires only react', () => {
@@ -2101,14 +2101,14 @@ test('M2.4 Web API card shows observed tool calls and the estimated cost', () =>
     },
   })
   const failedText = textOf(components.OverviewTab({ summary: failedOnly, meta: null, t: tZh, channel: '' }))
-  assert.ok(failedText.includes('未产生成功调用'), failedText.slice(0, 400))
+  assert.ok(failedText.includes('未产生可计费调用'), failedText.slice(0, 400))
   assert.ok(failedText.includes('失败 2'))
   assert.ok(!failedText.includes('失败 0'), 'a zero failure count is not shown')
 
   // A pre-M2.4 Host omits summary.webApi entirely: the card renders zeroed.
   const missing = normalizeSummary({ totals: { requests: 1 } })
   const missingText = textOf(components.OverviewTab({ summary: missing, meta: null, t: tZh, channel: '' }))
-  for (const expected of ['搜索 / 抓取', '0 次', '搜索 0 · 抓取 0', '未产生成功调用']) {
+  for (const expected of ['搜索 / 抓取', '0 次', '搜索 0 · 抓取 0', '未产生可计费调用']) {
     assert.ok(missingText.includes(expected), `missing webApi still renders ${expected}`)
   }
   assert.ok(!missingText.includes('失败 0'))
@@ -2141,26 +2141,31 @@ test('M2.4 footnote explains observed Web API calls and estimate limits', () => 
   }, language)
   const summary = normalizeSummary({ totals: { requests: 1 } })
   const zhFootnote = textOf(components.Footnote({ summary, meta: null, t: makeT('zh'), channel: '' }))
-  for (const expected of ['web_search', 'web_fetch', '成功调用按供应商的按次定价计费', '每千次单价估算', '实际账单可能不同']) {
+  for (const expected of ['web_search', 'web_fetch', '计费只计有结果的搜索', '服务端搜索', '每千次单价估算', '实际账单仍可能不同']) {
     assert.ok(zhFootnote.includes(expected), `zh footnote states ${expected}`)
   }
   const enFootnote = textOf(components.Footnote({ summary, meta: null, t: makeT('en'), channel: '' }))
-  for (const expected of ['web_search', 'web_fetch', 'per-request pricing', 'per-1,000 rates', 'provider-side billing may differ']) {
+  for (const expected of ['web_search', 'web_fetch', 'Billing counts only a search with non-empty results', 'separate Search API request', 'no per-request DeepSeek charge', 'per-1,000 rates', 'provider-side billing may still differ']) {
     assert.ok(enFootnote.includes(expected), `en footnote states ${expected}`)
   }
 })
 
 test('M2.4 webApiPricing normalizes, serializes and validates with field paths', () => {
-  const { formFromConfig, configPatchFromForm, defaultWebApiPricing } = captured.factory(fakeRequire).__test
+  const { formFromConfig, configPatchFromForm, defaultWebApiPricing, defaultWebApiBilling } = captured.factory(fakeRequire).__test
   assert.deepEqual({ ...defaultWebApiPricing }, { searchPerThousand: 5, fetchPerThousand: 5, currency: 'CNY' })
+  assert.deepEqual({ ...defaultWebApiBilling }, { search: 'api', fetch: 'api', countMode: 'query' })
 
   const defaults = formFromConfig({})
   assert.equal(defaults.webApiSearchPerThousand, '5')
   assert.equal(defaults.webApiFetchPerThousand, '5')
   assert.equal(defaults.webApiCurrency, 'CNY')
+  assert.equal(defaults.webApiSearchBilling, 'api')
+  assert.equal(defaults.webApiFetchBilling, 'api')
+  assert.equal(defaults.webApiCountMode, 'query')
   const defaultPatch = configPatchFromForm(defaults)
   assert.equal(defaultPatch.ok, true, defaultPatch.errors?.map(error => `${error.field}:${error.code}`).join(', '))
   assert.deepEqual(defaultPatch.patch.webApiPricing, { searchPerThousand: 5, fetchPerThousand: 5, currency: 'CNY' })
+  assert.deepEqual(defaultPatch.patch.webApiBilling, { search: 'api', fetch: 'api', countMode: 'query' })
 
   const form = formFromConfig({
     webApiPricing: { searchPerThousand: 2.5, fetchPerThousand: 0, currency: 'USD' },
@@ -2231,10 +2236,14 @@ test('M2.4 config panel renders the Web API pricing group', () => {
   const configInfo = normalizeConfigInfo({
     values: {
       webApiPricing: { searchPerThousand: 2.5, fetchPerThousand: 0, currency: 'USD' },
+      webApiBilling: { search: 'server', fetch: 'http', countMode: 'call' },
       rpcChannel: '/token-attribution',
     },
     editable: true,
-    fields: { webApiPricing: { type: 'object' } },
+    fields: {
+      webApiPricing: { type: 'object' },
+      webApiBilling: { type: 'object' },
+    },
   })
   const panel = components.ConfigPanel({
     t,
@@ -2254,9 +2263,14 @@ test('M2.4 config panel renders the Web API pricing group', () => {
     '搜索 / 抓取估算',
     '搜索单价 / 千次',
     '抓取单价 / 千次',
-    '官方默认 5 元 / 1000 次成功请求',
+    '官方默认 5 元 / 1000 次可计费请求',
     '币种',
     '估算金额旁的币种代码',
+    '搜索计费方式',
+    '服务端搜索（不单独计费）',
+    '抓取计费方式',
+    '直接抓取（不产生 Fetch API 费用）',
+    '搜索计数方式',
   ]) {
     assert.ok(text.includes(expected), `config panel renders ${expected}`)
   }
@@ -2264,6 +2278,8 @@ test('M2.4 config panel renders the Web API pricing group', () => {
   assert.ok(inputs.some(node => node.props.value === '2.5'), 'search rate is normalized into the form')
   assert.ok(inputs.some(node => node.props.value === '0'), 'a zero fetch rate stays editable')
   assert.ok(inputs.some(node => node.props.value === 'USD'), 'currency is normalized into the form')
+  const selects = flatten(panel).filter(node => node.type === 'select')
+  assert.deepEqual(selects.map(node => node.props.value), ['server', 'http', 'call'])
 })
 
 test('M2.4 locale keys exist in both dictionaries', () => {
@@ -2297,9 +2313,9 @@ test('M2.4 locale keys exist in both dictionaries', () => {
   }
   assert.equal(locales.zh['card.webApi'], '搜索 / 抓取')
   assert.equal(locales.zh['card.webApiUnit'], '次')
-  assert.equal(locales.zh['card.webApiNoBillable'], '未产生成功调用')
+  assert.equal(locales.zh['card.webApiNoBillable'], '未产生可计费调用')
   assert.equal(locales.zh['config.section.webApi'], '搜索 / 抓取估算')
-  assert.ok(locales.zh['config.webApiPricing.hint'].includes('官方默认 5 元 / 1000 次成功请求'))
+  assert.ok(locales.zh['config.webApiPricing.hint'].includes('官方默认 5 元 / 1000 次可计费请求'))
   assert.ok(locales.en['config.webApiPricing.hint'].includes('not a provider bill'))
 })
 
@@ -2446,7 +2462,7 @@ test('M2.5 Web API sessions section resolves titles and the unknown fallback', (
   const sessionTitles = { 'sess-titled-0123456789': { displayTitle: '重构鉴权中间件', title: '旧标题' } }
   const dashboard = components.OverviewTab({ summary, meta: null, t: tZh, channel: '', sessionTitles })
   const text = textOf(dashboard)
-  for (const expected of ['搜索 / 抓取会话', '会话', '搜索', '抓取', '费用', '按该范围内的搜索/抓取调用排序']) {
+  for (const expected of ['搜索 / 抓取会话', '会话', '搜索', '抓取', '费用', '按该范围内的 web_search / web_fetch 调用排序']) {
     assert.ok(text.includes(expected), `zh section renders ${expected}`)
   }
   assert.ok(text.indexOf('搜索 / 抓取会话') > text.indexOf('会话 Top'), 'the section sits after the session Top 5')
@@ -3238,11 +3254,11 @@ test('M2.6 Settings is an inline tab and the gear targets it', () => {
     autoRefreshIntervalMs: 30000,
     rpcChannel: '/token-attribution',
   }
-  assert.equal(configFieldOrder.length, 13, 'the Config now has 13 fields')
-  assert.equal(configFieldOrder.indexOf('rememberLastTab'), 10)
+  assert.equal(configFieldOrder.length, 14, 'the Config now has 14 fields')
+  assert.equal(configFieldOrder.indexOf('rememberLastTab'), 11)
   assert.deepEqual(configFieldOrder, [
     'dataDir', 'retainRequestDays', 'retainDailyDays', 'flushIntervalMs', 'pricing',
-    'pricingOffPeakDays', 'webApiPricing', 'toolGroups', 'maxDetailRowsPerDay',
+    'pricingOffPeakDays', 'webApiPricing', 'webApiBilling', 'toolGroups', 'maxDetailRowsPerDay',
     'enableAutoRefresh', 'rememberLastTab', 'autoRefreshIntervalMs', 'rpcChannel',
   ])
   assert.deepEqual(Object.keys(numericRules), ['retainRequestDays', 'retainDailyDays', 'flushIntervalMs', 'maxDetailRowsPerDay', 'autoRefreshIntervalMs'])
@@ -3379,7 +3395,7 @@ test('M2.6 pre-M2.6 Host hides rememberLastTab and saves every other field', asy
     autoRefreshIntervalMs: 30000,
     rpcChannel: '/token-attribution',
   }
-  const oldFieldNames = configFieldOrder.filter(name => name !== 'rememberLastTab')
+  const oldFieldNames = configFieldOrder.filter(name => name !== 'rememberLastTab' && name !== 'webApiBilling')
   const oldFields = Object.fromEntries(oldFieldNames.map(name => [name, { type: 'string' }]))
   const oldInfo = normalizeConfigInfo({ values, editable: true, restartRequiredFields: [], fields: oldFields })
   assert.equal(oldFieldNames.length, 12, 'the pre-M2.6 Host advertises its original 12 fields')
@@ -3389,6 +3405,7 @@ test('M2.6 pre-M2.6 Host hides rememberLastTab and saves every other field', asy
   const helperPatch = configPatchFromForm(form, oldInfo)
   assert.equal(helperPatch.ok, true)
   assert.ok(!Object.hasOwn(helperPatch.patch, 'rememberLastTab'), 'the helper omits the unsupported key')
+  assert.ok(!Object.hasOwn(helperPatch.patch, 'webApiBilling'), 'the helper omits the unsupported billing key')
   assert.equal(helperPatch.patch.enableAutoRefresh, false, 'every other boolean is still validated and sent')
   assert.equal(helperPatch.patch.rpcChannel, '/token-attribution')
 
@@ -4366,6 +4383,11 @@ test('M3 normalizeSessionDetail is defensive and falls back to retained aggregat
   assert.equal(detail.webApi.unattributed.calls.total, 0, 'the range-level unattributed remainder is dropped')
   assert.equal(sessionDetailEmpty(detail), false)
 
+  const billedRaw = m3DetailRaw()
+  billedRaw.webApi = { ...billedRaw.webApi, billing: { search: 'server', fetch: 'http', countMode: 'call' } }
+  const billed = normalizeSessionDetail(billedRaw)
+  assert.deepEqual(billed.webApi.billing, { search: 'server', fetch: 'http', countMode: 'call' })
+
   const derivedIds = normalizeSessionDetail({
     sessionId: 'root-session',
     session: m3BySession()[1],
@@ -5227,4 +5249,54 @@ test('M4 unpriced reasons render on the cost card and in the Details filter', ()
     assert.ok(dict['unpriced.aborted'])
     assert.ok(dict['unpriced.transport'])
   }
+})
+test('Web API card reflects billable units and no-charge billing modes', () => {
+  const plugin = captured.factory(fakeRequire)
+  const { normalizeSummary, createTranslator, components } = plugin.__test
+  const textOf = node => {
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join(' ')
+    if (typeof node === 'function') return textOf(node({}))
+    if (typeof node === 'object') {
+      if (typeof node.type === 'function') return textOf(node.type(node.props))
+      return textOf(node.children)
+    }
+    return ''
+  }
+  const t = createTranslator({
+    bind: () => key => key,
+    getSnapshot: () => ({ active: 'zh' }),
+    subscribe: () => () => {},
+  }, 'zh')
+  const billable = normalizeSummary({
+    webApi: {
+      search: { ok: 2, failed: 0, total: 2, billable: 3 },
+      fetch: { ok: 1, failed: 0, total: 1, billable: 0 },
+      calls: { ok: 3, failed: 0, total: 3, billable: 3 },
+      billing: { search: 'api', fetch: 'api', countMode: 'query' },
+      cost: { amount: 0.015, currency: 'CNY', priced: true },
+    },
+  })
+  const billableText = textOf(components.OverviewTab({ summary: billable, meta: null, t, channel: '' }))
+  for (const expected of ['可计费 3 次请求', '估算 0.015 CNY']) {
+    assert.ok(billableText.includes(expected), `billable card renders ${expected}`)
+  }
+
+  const free = normalizeSummary({
+    webApi: {
+      search: { ok: 2, failed: 0, total: 2, billable: 0 },
+      fetch: { ok: 1, failed: 0, total: 1, billable: 0 },
+      calls: { ok: 3, failed: 0, total: 3, billable: 0 },
+      billing: { search: 'server', fetch: 'http', countMode: 'query' },
+      cost: { amount: 0, currency: 'CNY', priced: false },
+    },
+  })
+  const freeText = textOf(components.OverviewTab({ summary: free, meta: null, t, channel: '' }))
+  for (const expected of ['搜索：服务端工具，不单独计费', '抓取：直接抓取，不单独计费', '不产生 DeepSeek 搜索/抓取单独费用']) {
+    assert.ok(freeText.includes(expected), `free-mode card renders ${expected}`)
+  }
+  assert.ok(!freeText.includes('估算 0.000 CNY'), 'free-mode card does not show a zero estimate')
+  assert.equal(free.webApi.billing.search, 'server')
+  assert.equal(free.webApi.billing.fetch, 'http')
 })

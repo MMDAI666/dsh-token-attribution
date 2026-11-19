@@ -26,7 +26,7 @@ The panel opens on **Overview** unless `rememberLastTab` is enabled and a valid 
 | 来源 / Sources | The full content-source bar (including **自动审查 / Auto review** since M2.10), the raw category detail table, and the tool-group breakdown table. |
 | 搜索 / Search | The search & fetch summary card, the full search/fetch sessions table, and the search/fetch accounting note. Formerly labelled **Web**; M2.7 renamed the tab to **Search**. |
 | 明细 / Details | Paginated request rows for the selected range with purpose and session filters. |
-| 设置 / Settings | The inline Config editor for all 13 fields; no overlay. |
+| 设置 / Settings | The inline Config editor for all 14 fields; no overlay. |
 
 ### Overview
 
@@ -60,11 +60,11 @@ Daily records written before M2.8 keep the group keys that existed when they wer
 
 ### Search & fetch sessions and the unattributed reconciliation
 
-The table is titled **搜索 / 抓取会话 / Search & fetch sessions** (M2.7; previously "Web API sessions"). Its columns are **会话 / Session**, **搜索 / Search**, **抓取 / Fetch**, and **费用 / Cost**. Each row comes from Host-observed `web_search` / `web_fetch` outcomes, attributed to the agent session that made the call. `unknown` renders as **未知会话 / Unknown session**; a session without a title keeps the short id with the full id in the tooltip.
+The table is titled **搜索 / 抓取会话 / Search & fetch sessions** (M2.7; previously "Web API sessions"). Its columns are **会话 / Session**, **搜索 / Search**, **抓取 / Fetch**, and **费用 / Cost**. Each row comes from Host-observed `web_search` / `web_fetch` outcomes, attributed to the agent session that made the call. Cost uses the **billable** request count (non-empty search results; HTTP 200 fetch with a body; one unit per distinct query in query mode), not merely observed success. Settings select whether search/fetch are charged per request or are server-side/direct-fetch modes with no separate charge. `unknown` renders as **未知会话 / Unknown session**; a session without a title keeps the short id with the full id in the tooltip.
 
 Since M2.7, the full Sessions/Search tables append one synthetic, muted, non-clickable **未归因（升级前仅总量） / Unattributed (pre-M2.5 totals)** row when `summary.webApi.unattributed` is non-zero. It reconciles the search & fetch card total with the per-session rows for days recorded before M2.5, when only daily totals existed. It is a layout row, not a session, and carries no session id. A muted footer line repeats the same reconciliation rule under the table. On the Overview Top 5, when that summary is shown, the same count appears as a hint suffix (`另有未归因 N 次 / N more unattributed call(s)`) instead of an extra row.
 
-A session whose calls all failed still appears, with an em-dash cost (only successes are billable). Counts are tool-call level estimates, not provider bills; see [accounting.md](accounting.md#web-api-counts-and-estimates).
+A session whose calls all failed still appears, with an em-dash cost (only billable requests are priced). Counts and amounts remain estimates, not provider bills; see [accounting.md](accounting.md#web-api-counts-and-estimates).
 
 ### Details
 

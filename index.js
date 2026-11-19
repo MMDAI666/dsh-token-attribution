@@ -206,7 +206,7 @@ export function apply(ctx, rawConfig) {
   // usage for web tools, so only the tool-call outcome can be counted.
   registerEffect(
     'token-attribution-webapi-observer',
-    () => installWebApiObserver(ctx, { store, diag }),
+    () => installWebApiObserver(ctx, { store, billing: config.webApiBilling, diag }),
   )
 
   try {

@@ -1797,13 +1797,13 @@ test('recordWebApiCall persists per-day counters outside request and daily files
   assert.deepEqual(first, {
     v: 1,
     day: firstDay,
-    search: { ok: 1, failed: 1 },
-    fetch: { ok: 1, failed: 0 },
+    search: { ok: 1, failed: 1, billable: 1 },
+    fetch: { ok: 1, failed: 0, billable: 1 },
     // Calls without a calling session count into the `unknown` bucket.
-    sessions: { unknown: { search: { ok: 1, failed: 1 }, fetch: { ok: 1, failed: 0 } } },
+    sessions: { unknown: { search: { ok: 1, failed: 1, billable: 1 }, fetch: { ok: 1, failed: 0, billable: 1 } } },
   })
   const second = JSON.parse(fs.readFileSync(path.join(dataRoot, 'webapi', `${secondDay}.json`), 'utf8'))
-  assert.deepEqual(second.fetch, { ok: 0, failed: 1 })
+  assert.deepEqual(second.fetch, { ok: 0, failed: 1, billable: 0 })
 
   // Unknown tools and invalid timestamps are rejected without writing a file.
   assert.equal(store.recordWebApiCall({ ts: firstTs, tool: 'other', ok: true }), false)
@@ -1830,29 +1830,29 @@ test('readWebApi aggregates an inclusive range and treats absent days as zero', 
   writeWebApiFile(dataRoot, shiftDays(today, 1), { search: { ok: 9 } })
 
   assert.deepEqual(store.readWebApi({ from: day0, to: day1 }), {
-    search: { ok: 3, failed: 0, total: 3 },
-    fetch: { ok: 1, failed: 1, total: 2 },
-    calls: { ok: 4, failed: 1, total: 5 },
+    search: { ok: 3, failed: 0, total: 3, billable: 3 },
+    fetch: { ok: 1, failed: 1, total: 2, billable: 1 },
+    calls: { ok: 4, failed: 1, total: 5, billable: 4 },
     // The fixture files predate the per-session map, so nothing is attributed.
     bySession: [],
     unattributed: {
-      search: { ok: 3, failed: 0, total: 3 },
-      fetch: { ok: 1, failed: 1, total: 2 },
-      calls: { ok: 4, failed: 1, total: 5 },
+      search: { ok: 3, failed: 0, total: 3, billable: 3 },
+      fetch: { ok: 1, failed: 1, total: 2, billable: 1 },
+      calls: { ok: 4, failed: 1, total: 5, billable: 4 },
       cost: { amount: 0.02, currency: 'CNY', priced: true },
     },
   })
-  assert.deepEqual(store.readWebApi({ from: day1, to: day1 }).calls, { ok: 2, failed: 0, total: 2 })
+  assert.deepEqual(store.readWebApi({ from: day1, to: day1 }).calls, { ok: 2, failed: 0, total: 2, billable: 2 })
   // A reversed or empty range yields zeros, not an error.
   assert.deepEqual(store.readWebApi({ from: day1, to: day0 }), {
-    search: { ok: 0, failed: 0, total: 0 },
-    fetch: { ok: 0, failed: 0, total: 0 },
-    calls: { ok: 0, failed: 0, total: 0 },
+    search: { ok: 0, failed: 0, total: 0, billable: 0 },
+    fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+    calls: { ok: 0, failed: 0, total: 0, billable: 0 },
     bySession: [],
     unattributed: {
-      search: { ok: 0, failed: 0, total: 0 },
-      fetch: { ok: 0, failed: 0, total: 0 },
-      calls: { ok: 0, failed: 0, total: 0 },
+      search: { ok: 0, failed: 0, total: 0, billable: 0 },
+      fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+      calls: { ok: 0, failed: 0, total: 0, billable: 0 },
       cost: { amount: 0, currency: 'CNY', priced: false },
     },
   })
@@ -1879,7 +1879,7 @@ test('webapi files follow daily retention and survive reprice/daily rebuild', (t
   assert.equal(fs.existsSync(path.join(dataRoot, 'webapi', `${keptDay}.json`)), true, 'retained counters kept')
   assert.equal(first.recordWebApiCall({ ts: new Date(`${keptDay}T10:00:00`).getTime(), tool: 'fetch', ok: true }), true)
   const beforeText = fs.readFileSync(path.join(dataRoot, 'webapi', `${keptDay}.json`), 'utf8')
-  assert.deepEqual(first.readWebApi({ from: keptDay, to: keptDay }).calls, { ok: 3, failed: 0, total: 3 })
+  assert.deepEqual(first.readWebApi({ from: keptDay, to: keptDay }).calls, { ok: 3, failed: 0, total: 3, billable: 3 })
   first.dispose()
 
   // A price-table change triggers a reprice pass over request detail; the web
@@ -1916,7 +1916,7 @@ test('a read-only store skips webapi writes but still reads existing counters', 
   const before = fs.readFileSync(path.join(dataRoot, 'webapi', `${today}.json`), 'utf8')
   assert.equal(store.recordWebApiCall({ ts: Date.now(), tool: 'search', ok: true, sessionId: 'sess-ro' }), false)
   assert.equal(fs.readFileSync(path.join(dataRoot, 'webapi', `${today}.json`), 'utf8'), before)
-  assert.deepEqual(store.readWebApi({ from: today, to: today }).search, { ok: 4, failed: 0, total: 4 })
+  assert.deepEqual(store.readWebApi({ from: today, to: today }).search, { ok: 4, failed: 0, total: 4, billable: 4 })
   assert.deepEqual(store.readWebApi({ from: today, to: today }).bySession, [], 'a skipped write adds no session bucket')
   assert.equal(store.readSummary({ from: today, to: today }).webApi.search.ok, 4)
   store.dispose()
@@ -1936,7 +1936,7 @@ test('malformed webapi day files are skipped with a diagnostic', (t) => {
   const diagnostics = []
   const store = createStore({ config: makeConfig(), homeDir: home, profile: 'test', diag: message => diagnostics.push(message) })
   const counts = store.readWebApi({ from: shapeDay, to: today })
-  assert.deepEqual(counts.search, { ok: 3, failed: 1, total: 4 })
+  assert.deepEqual(counts.search, { ok: 3, failed: 1, total: 4, billable: 3 })
   assert.ok(diagnostics.some(message => message.includes(`${badDay}.json is not valid JSON`)))
   assert.ok(diagnostics.some(message => message.includes(`${shapeDay}.json has an unexpected shape`)))
   store.dispose()
@@ -1952,14 +1952,15 @@ test('summary.webApi adds counters and a configured-price cost estimate', (t) =>
   // Without any observed call the block is present with zeros.
   const empty = store.readSummary({ from: today, to: today })
   assert.deepEqual(empty.webApi, {
-    search: { ok: 0, failed: 0, total: 0 },
-    fetch: { ok: 0, failed: 0, total: 0 },
-    calls: { ok: 0, failed: 0, total: 0 },
+    search: { ok: 0, failed: 0, total: 0, billable: 0 },
+    fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+    calls: { ok: 0, failed: 0, total: 0, billable: 0 },
+    billing: { search: 'api', fetch: 'api', countMode: 'query' },
     bySession: [],
     unattributed: {
-      search: { ok: 0, failed: 0, total: 0 },
-      fetch: { ok: 0, failed: 0, total: 0 },
-      calls: { ok: 0, failed: 0, total: 0 },
+      search: { ok: 0, failed: 0, total: 0, billable: 0 },
+      fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+      calls: { ok: 0, failed: 0, total: 0, billable: 0 },
       cost: { amount: 0, currency: 'CNY', priced: false },
     },
     cost: { amount: 0, currency: 'CNY', priced: false },
@@ -1973,9 +1974,9 @@ test('summary.webApi adds counters and a configured-price cost estimate', (t) =>
   assert.equal(store.recordWebApiCall({ ts, tool: 'fetch', ok: true }), true)
 
   const summary = store.readSummary({ from: today, to: today })
-  assert.deepEqual(summary.webApi.search, { ok: 3, failed: 1, total: 4 })
-  assert.deepEqual(summary.webApi.fetch, { ok: 1, failed: 0, total: 1 })
-  assert.deepEqual(summary.webApi.calls, { ok: 4, failed: 1, total: 5 })
+  assert.deepEqual(summary.webApi.search, { ok: 3, failed: 1, total: 4, billable: 3 })
+  assert.deepEqual(summary.webApi.fetch, { ok: 1, failed: 0, total: 1, billable: 1 })
+  assert.deepEqual(summary.webApi.calls, { ok: 4, failed: 1, total: 5, billable: 4 })
   assert.deepEqual(summary.webApi.cost, { amount: 0.02, currency: 'CNY', priced: true })
   // Web API calls are not token requests and never enter the token totals.
   assert.equal(summary.totals.requests, 0)
@@ -2033,38 +2034,38 @@ test('webapi call counts are attributed per session across days and ranges', (t)
   record(ts1, 'search', true, undefined)
 
   const dayFile = JSON.parse(fs.readFileSync(path.join(dataRoot, 'webapi', `${today}.json`), 'utf8'))
-  assert.deepEqual(dayFile.sessions['sess-a'], { search: { ok: 1, failed: 0 }, fetch: { ok: 0, failed: 1 } })
-  assert.deepEqual(dayFile.sessions['sess-b'], { search: { ok: 0, failed: 0 }, fetch: { ok: 3, failed: 0 } })
-  assert.deepEqual(dayFile.sessions.unknown, { search: { ok: 1, failed: 0 }, fetch: { ok: 0, failed: 0 } })
+  assert.deepEqual(dayFile.sessions['sess-a'], { search: { ok: 1, failed: 0, billable: 1 }, fetch: { ok: 0, failed: 1, billable: 0 } })
+  assert.deepEqual(dayFile.sessions['sess-b'], { search: { ok: 0, failed: 0, billable: 0 }, fetch: { ok: 3, failed: 0, billable: 3 } })
+  assert.deepEqual(dayFile.sessions.unknown, { search: { ok: 1, failed: 0, billable: 1 }, fetch: { ok: 0, failed: 0, billable: 0 } })
   const day0File = JSON.parse(fs.readFileSync(path.join(dataRoot, 'webapi', `${day0}.json`), 'utf8'))
   assert.deepEqual(Object.keys(day0File.sessions).sort(), ['sess-a', 'sess-b'])
 
   // Range totals are unchanged by the session breakdown, and the session rows
   // sum exactly to those totals.
   const counts = store.readWebApi({ from: day0, to: today })
-  assert.deepEqual(counts.search, { ok: 3, failed: 1, total: 4 })
-  assert.deepEqual(counts.fetch, { ok: 3, failed: 1, total: 4 })
-  assert.deepEqual(counts.calls, { ok: 6, failed: 2, total: 8 })
+  assert.deepEqual(counts.search, { ok: 3, failed: 1, total: 4, billable: 3 })
+  assert.deepEqual(counts.fetch, { ok: 3, failed: 1, total: 4, billable: 3 })
+  assert.deepEqual(counts.calls, { ok: 6, failed: 2, total: 8, billable: 6 })
   assert.deepEqual(counts.bySession, [
     {
       sessionId: 'sess-b',
-      search: { ok: 0, failed: 1, total: 1 },
-      fetch: { ok: 3, failed: 0, total: 3 },
-      calls: { ok: 3, failed: 1, total: 4 },
+      search: { ok: 0, failed: 1, total: 1, billable: 0 },
+      fetch: { ok: 3, failed: 0, total: 3, billable: 3 },
+      calls: { ok: 3, failed: 1, total: 4, billable: 3 },
       cost: { amount: 0.015, currency: 'CNY', priced: true },
     },
     {
       sessionId: 'sess-a',
-      search: { ok: 2, failed: 0, total: 2 },
-      fetch: { ok: 0, failed: 1, total: 1 },
-      calls: { ok: 2, failed: 1, total: 3 },
+      search: { ok: 2, failed: 0, total: 2, billable: 2 },
+      fetch: { ok: 0, failed: 1, total: 1, billable: 0 },
+      calls: { ok: 2, failed: 1, total: 3, billable: 2 },
       cost: { amount: 0.01, currency: 'CNY', priced: true },
     },
     {
       sessionId: 'unknown',
-      search: { ok: 1, failed: 0, total: 1 },
-      fetch: { ok: 0, failed: 0, total: 0 },
-      calls: { ok: 1, failed: 0, total: 1 },
+      search: { ok: 1, failed: 0, total: 1, billable: 1 },
+      fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+      calls: { ok: 1, failed: 0, total: 1, billable: 1 },
       cost: { amount: 0.005, currency: 'CNY', priced: true },
     },
   ])
@@ -2075,7 +2076,7 @@ test('webapi call counts are attributed per session across days and ranges', (t)
   // A single-day range only sums that day's buckets. Both rows tie on call and
   // search counts, so the session id breaks the tie ascending.
   const firstDay = store.readWebApi({ from: day0, to: day0 })
-  assert.deepEqual(firstDay.calls, { ok: 1, failed: 1, total: 2 })
+  assert.deepEqual(firstDay.calls, { ok: 1, failed: 1, total: 2, billable: 1 })
   assert.deepEqual(firstDay.bySession.map(row => row.sessionId), ['sess-a', 'sess-b'])
   assert.deepEqual(firstDay.bySession.map(row => row.cost), [
     { amount: 0.005, currency: 'CNY', priced: true },
@@ -2098,8 +2099,8 @@ test('pre-M2.5 webapi files load unchanged and gain session buckets only for new
   const store = createStore({ config: makeConfig(), homeDir: home, profile: 'test' })
 
   const legacy = store.readWebApi({ from: today, to: today })
-  assert.deepEqual(legacy.search, { ok: 2, failed: 1, total: 3 })
-  assert.deepEqual(legacy.fetch, { ok: 1, failed: 0, total: 1 })
+  assert.deepEqual(legacy.search, { ok: 2, failed: 1, total: 3, billable: 2 })
+  assert.deepEqual(legacy.fetch, { ok: 1, failed: 0, total: 1, billable: 1 })
   assert.deepEqual(legacy.bySession, [], 'legacy day totals carry no session attribution')
   assert.deepEqual(store.readSummary({ from: today, to: today }).webApi.bySession, [])
 
@@ -2110,26 +2111,26 @@ test('pre-M2.5 webapi files load unchanged and gain session buckets only for new
     sessionId: 'sess-new',
   }), true)
   const after = store.readWebApi({ from: today, to: today })
-  assert.deepEqual(after.search, { ok: 3, failed: 1, total: 4 }, 'the legacy totals are preserved')
+  assert.deepEqual(after.search, { ok: 3, failed: 1, total: 4, billable: 3 }, 'the legacy totals are preserved')
   assert.deepEqual(after.bySession, [{
     sessionId: 'sess-new',
-    search: { ok: 1, failed: 0, total: 1 },
-    fetch: { ok: 0, failed: 0, total: 0 },
-    calls: { ok: 1, failed: 0, total: 1 },
+    search: { ok: 1, failed: 0, total: 1, billable: 1 },
+    fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+    calls: { ok: 1, failed: 0, total: 1, billable: 1 },
     cost: { amount: 0.005, currency: 'CNY', priced: true },
   }])
   // The upgrade scenario: legacy totals stay visible as the exact remainder
   // while the new session-attributed call is subtracted from them.
   assert.deepEqual(after.unattributed, {
-    search: { ok: 2, failed: 1, total: 3 },
-    fetch: { ok: 1, failed: 0, total: 1 },
-    calls: { ok: 3, failed: 1, total: 4 },
+    search: { ok: 2, failed: 1, total: 3, billable: 2 },
+    fetch: { ok: 1, failed: 0, total: 1, billable: 1 },
+    calls: { ok: 3, failed: 1, total: 4, billable: 3 },
     cost: { amount: 0.015, currency: 'CNY', priced: true },
   })
   // The rewritten file keeps the old totals and adds the session map.
   const file = JSON.parse(fs.readFileSync(path.join(dataRoot, 'webapi', `${today}.json`), 'utf8'))
-  assert.deepEqual(file.search, { ok: 3, failed: 1 })
-  assert.deepEqual(file.fetch, { ok: 1, failed: 0 })
+  assert.deepEqual(file.search, { ok: 3, failed: 1, billable: 3 })
+  assert.deepEqual(file.fetch, { ok: 1, failed: 0, billable: 1 })
   assert.deepEqual(Object.keys(file.sessions), ['sess-new'])
   store.dispose()
 })
@@ -2163,14 +2164,14 @@ test('a day keeps at most 500 session buckets and overflows new sessions into un
   assert.equal(keys.filter(key => key !== 'unknown').length, MAX_WEB_API_SESSIONS - 1)
   // 101 overflowing calls (600 - 499 named buckets) land in `unknown`; the
   // even/odd split alternates search/fetch.
-  assert.deepEqual(file.sessions.unknown, { search: { ok: 50, failed: 0 }, fetch: { ok: 51, failed: 0 } })
+  assert.deepEqual(file.sessions.unknown, { search: { ok: 50, failed: 0, billable: 50 }, fetch: { ok: 51, failed: 0, billable: 51 } })
   // The cap never changes the authoritative day totals.
-  assert.deepEqual(file.search, { ok: 300, failed: 0 })
-  assert.deepEqual(file.fetch, { ok: 300, failed: 0 })
+  assert.deepEqual(file.search, { ok: 300, failed: 0, billable: 300 })
+  assert.deepEqual(file.fetch, { ok: 300, failed: 0, billable: 300 })
   assert.equal(diagnostics.filter(message => message.includes('session buckets')).length, 1, 'one diagnostic per day')
 
   const counts = store.readWebApi({ from: today, to: today })
-  assert.deepEqual(counts.calls, { ok: 600, failed: 0, total: 600 })
+  assert.deepEqual(counts.calls, { ok: 600, failed: 0, total: 600, billable: 600 })
   assert.equal(counts.bySession.length, MAX_WEB_API_SESSION_ROWS)
   assert.equal(counts.bySession[0].sessionId, 'unknown')
   assert.equal(counts.bySession[0].calls.total, 101)
@@ -2199,18 +2200,18 @@ test('malformed webapi session entries are normalized without diagnostics', (t) 
     diag: message => diagnostics.push(message),
   })
   const counts = store.readWebApi({ from: today, to: today })
-  assert.deepEqual(counts.search, { ok: 2, failed: 0, total: 2 })
+  assert.deepEqual(counts.search, { ok: 2, failed: 0, total: 2, billable: 2 })
   assert.equal(counts.bySession.length, 5)
   const byId = new Map(counts.bySession.map(row => [row.sessionId, row]))
   assert.deepEqual(byId.get('good'), {
     sessionId: 'good',
-    search: { ok: 1, failed: 2, total: 3 },
-    fetch: { ok: 3, failed: 0, total: 3 },
-    calls: { ok: 4, failed: 2, total: 6 },
+    search: { ok: 1, failed: 2, total: 3, billable: 1 },
+    fetch: { ok: 3, failed: 0, total: 3, billable: 3 },
+    calls: { ok: 4, failed: 2, total: 6, billable: 4 },
     cost: { amount: 0.02, currency: 'CNY', priced: true },
   })
   for (const id of ['nullish', 'scalar', 'array', 'badcounts']) {
-    assert.deepEqual(byId.get(id).calls, { ok: 0, failed: 0, total: 0 }, id)
+    assert.deepEqual(byId.get(id).calls, { ok: 0, failed: 0, total: 0, billable: 0 }, id)
     assert.deepEqual(byId.get(id).cost, { amount: 0, currency: 'CNY', priced: false }, id)
   }
   assert.deepEqual(diagnostics, [], 'malformed session buckets never report diagnostics')
@@ -2239,15 +2240,15 @@ test('readWebApi reports the exact unattributed remainder and summary carries it
   const store = createStore({ config: makeConfig(), homeDir: home, profile: 'test' })
 
   const mixed = store.readWebApi({ from: legacyDay, to: sessionDay })
-  assert.deepEqual(mixed.search, { ok: 9, failed: 3, total: 12 })
-  assert.deepEqual(mixed.fetch, { ok: 3, failed: 1, total: 4 })
-  assert.deepEqual(mixed.calls, { ok: 12, failed: 4, total: 16 })
+  assert.deepEqual(mixed.search, { ok: 9, failed: 3, total: 12, billable: 9 })
+  assert.deepEqual(mixed.fetch, { ok: 3, failed: 1, total: 4, billable: 3 })
+  assert.deepEqual(mixed.calls, { ok: 12, failed: 4, total: 16, billable: 12 })
   // Only the legacy day's totals are left over; the `unknown` bucket is a
   // session bucket like any other.
   assert.deepEqual(mixed.unattributed, {
-    search: { ok: 5, failed: 2, total: 7 },
-    fetch: { ok: 1, failed: 1, total: 2 },
-    calls: { ok: 6, failed: 3, total: 9 },
+    search: { ok: 5, failed: 2, total: 7, billable: 5 },
+    fetch: { ok: 1, failed: 1, total: 2, billable: 1 },
+    calls: { ok: 6, failed: 3, total: 9, billable: 6 },
     cost: { amount: 0.03, currency: 'CNY', priced: true },
   })
 
@@ -2276,20 +2277,20 @@ test('readWebApi reports the exact unattributed remainder and summary carries it
 
   // A range made only of M2.5 days has nothing left over.
   const sessionOnly = store.readWebApi({ from: sessionDay, to: sessionDay })
-  assert.deepEqual(sessionOnly.calls, { ok: 6, failed: 1, total: 7 })
+  assert.deepEqual(sessionOnly.calls, { ok: 6, failed: 1, total: 7, billable: 6 })
   assert.deepEqual(sessionOnly.unattributed, {
-    search: { ok: 0, failed: 0, total: 0 },
-    fetch: { ok: 0, failed: 0, total: 0 },
-    calls: { ok: 0, failed: 0, total: 0 },
+    search: { ok: 0, failed: 0, total: 0, billable: 0 },
+    fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+    calls: { ok: 0, failed: 0, total: 0, billable: 0 },
     cost: { amount: 0, currency: 'CNY', priced: false },
   })
 
   // A range with no web API files at all stays zeroed and unpriced.
   const emptyRange = store.readWebApi({ from: today, to: today })
   assert.deepEqual(emptyRange.unattributed, {
-    search: { ok: 0, failed: 0, total: 0 },
-    fetch: { ok: 0, failed: 0, total: 0 },
-    calls: { ok: 0, failed: 0, total: 0 },
+    search: { ok: 0, failed: 0, total: 0, billable: 0 },
+    fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+    calls: { ok: 0, failed: 0, total: 0, billable: 0 },
     cost: { amount: 0, currency: 'CNY', priced: false },
   })
 
@@ -2331,15 +2332,15 @@ test('unattributed uses the full session map before the bySession row cap and sk
   })
 
   const counts = store.readWebApi({ from: badJsonDay, to: manyDay })
-  assert.deepEqual(counts.search, { ok: sessionCount, failed: 0, total: sessionCount })
-  assert.deepEqual(counts.calls, { ok: sessionCount, failed: 0, total: sessionCount })
+  assert.deepEqual(counts.search, { ok: sessionCount, failed: 0, total: sessionCount, billable: sessionCount })
+  assert.deepEqual(counts.calls, { ok: sessionCount, failed: 0, total: sessionCount, billable: sessionCount })
   // Rows beyond the cap are still attributed: computed from the full map, the
   // remainder is zero even though only 100 rows are published.
   assert.equal(counts.bySession.length, MAX_WEB_API_SESSION_ROWS)
   assert.deepEqual(counts.unattributed, {
-    search: { ok: 0, failed: 0, total: 0 },
-    fetch: { ok: 0, failed: 0, total: 0 },
-    calls: { ok: 0, failed: 0, total: 0 },
+    search: { ok: 0, failed: 0, total: 0, billable: 0 },
+    fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+    calls: { ok: 0, failed: 0, total: 0, billable: 0 },
     cost: { amount: 0, currency: 'CNY', priced: false },
   })
   assert.ok(diagnostics.some(message => message.includes(`${badJsonDay}.json is not valid JSON`)))
@@ -2362,16 +2363,16 @@ test('unattributed failed calls stay unbilled and use the configured currency', 
   }))
 
   const legacy = store.readWebApi({ from: day, to: day })
-  assert.deepEqual(legacy.unattributed.search, { ok: 0, failed: 2, total: 2 })
-  assert.deepEqual(legacy.unattributed.fetch, { ok: 0, failed: 1, total: 1 })
+  assert.deepEqual(legacy.unattributed.search, { ok: 0, failed: 2, total: 2, billable: 0 })
+  assert.deepEqual(legacy.unattributed.fetch, { ok: 0, failed: 1, total: 1, billable: 0 })
   assert.equal(legacy.unattributed.cost.amount, 0)
   assert.equal(legacy.unattributed.cost.currency, 'USD')
   assert.equal(legacy.unattributed.cost.priced, false)
 
   store.recordWebApiCall({ ts: Date.now(), tool: 'search', ok: true, sessionId: 's1' })
   const mixed = store.readWebApi({ from: day, to: day })
-  assert.deepEqual(mixed.search, { ok: 1, failed: 2, total: 3 })
-  assert.deepEqual(mixed.unattributed.search, { ok: 0, failed: 2, total: 2 })
+  assert.deepEqual(mixed.search, { ok: 1, failed: 2, total: 3, billable: 1 })
+  assert.deepEqual(mixed.unattributed.search, { ok: 0, failed: 2, total: 2, billable: 0 })
   assert.equal(mixed.unattributed.cost.amount, 0)
   assert.equal(mixed.unattributed.cost.priced, false)
   assert.equal(mixed.unattributed.cost.currency, 'USD')
@@ -2549,14 +2550,16 @@ test('readSessionDetail scopes a full dashboard to one session and its subtree',
 
   // Web API rows are filtered to the selected sessions; the range remainder
   // belongs to no session and never appears in a drill-down.
-  assert.deepEqual(detail.webApi.search, { ok: 1, failed: 0, total: 1 })
-  assert.deepEqual(detail.webApi.fetch, { ok: 1, failed: 1, total: 2 })
-  assert.deepEqual(detail.webApi.calls, { ok: 2, failed: 1, total: 3 })
+  assert.deepEqual(detail.webApi.search, { ok: 1, failed: 0, total: 1, billable: 1 })
+  assert.deepEqual(detail.webApi.fetch, { ok: 1, failed: 1, total: 2, billable: 1 })
+  assert.deepEqual(detail.webApi.calls, { ok: 2, failed: 1, total: 3, billable: 2 })
+  assert.deepEqual(detail.webApi.billing, { search: 'api', fetch: 'api', countMode: 'query' })
+  assert.deepEqual(detail.summary.webApi.billing, detail.webApi.billing)
   assert.deepEqual(detail.webApi.cost, { amount: 0.01, currency: 'CNY', priced: true })
   assert.deepEqual(detail.webApi.bySession.map(row => row.sessionId).sort(), ['child', 'grand', 'parent'])
   assert.equal(Object.hasOwn(detail.webApi, 'unattributed'), false)
   assert.deepEqual(summary.webApi.search, detail.webApi.search)
-  assert.deepEqual(summary.webApi.unattributed.calls, { ok: 0, failed: 0, total: 0 })
+  assert.deepEqual(summary.webApi.unattributed.calls, { ok: 0, failed: 0, total: 0, billable: 0 })
 
   // `includeDescendants:false` keeps direct children visible but scopes the
   // summary to the selected session alone.
@@ -2570,8 +2573,8 @@ test('readSessionDetail scopes a full dashboard to one session and its subtree',
     chat: { requests: 1, promptTokens: 100, outputTokens: 10, cost: { amount: 0.01, currency: 'CNY', priced: true, unpricedRequests: 0 } },
   })
   assert.deepEqual(single.webApi.bySession.map(row => row.sessionId), ['parent'])
-  assert.deepEqual(single.webApi.search, { ok: 1, failed: 0, total: 1 })
-  assert.deepEqual(single.webApi.fetch, { ok: 0, failed: 0, total: 0 })
+  assert.deepEqual(single.webApi.search, { ok: 1, failed: 0, total: 1, billable: 1 })
+  assert.deepEqual(single.webApi.fetch, { ok: 0, failed: 0, total: 0, billable: 0 })
   assert.equal(single.webApi.cost.amount, 0.005)
 
   // The feature defaults to including descendants when the flag is omitted.
@@ -2744,7 +2747,7 @@ test('readSessionDetail returns zeroed cards for an unknown session', (t) => {
   assert.deepEqual(detail.summary.byModel, [])
   assert.deepEqual(detail.summary.byDay, [])
   assert.deepEqual(detail.summary.cost, { amount: 0, currency: 'CNY', priced: false, unpricedRequests: 0 })
-  assert.deepEqual(detail.webApi.calls, { ok: 0, failed: 0, total: 0 })
+  assert.deepEqual(detail.webApi.calls, { ok: 0, failed: 0, total: 0, billable: 0 })
   assert.deepEqual(detail.webApi.bySession, [])
   assert.deepEqual(detail.webApi.cost, { amount: 0, currency: 'CNY', priced: false })
   store.dispose()
@@ -2830,8 +2833,8 @@ test('readSessionDetail reads web API counters beyond the 100-row session cap', 
   writeWebApiFile(store.getState().dataRoot, day, { search: { ok: 101 }, sessions })
 
   const detail = store.readSessionDetail({ from: day, to: day, sessionId: 's100', includeDescendants: false })
-  assert.deepEqual(detail.webApi.search, { ok: 1, failed: 0, total: 1 })
-  assert.deepEqual(detail.webApi.calls, { ok: 1, failed: 0, total: 1 })
+  assert.deepEqual(detail.webApi.search, { ok: 1, failed: 0, total: 1, billable: 1 })
+  assert.deepEqual(detail.webApi.calls, { ok: 1, failed: 0, total: 1, billable: 1 })
   assert.deepEqual(detail.webApi.bySession.map(row => row.sessionId), ['s100'])
   store.dispose()
 })
@@ -2873,5 +2876,21 @@ test('summary exposes per-model cache buckets for the three-way token columns', 
   assert.equal(summary.byModel.length, 1)
   assert.deepEqual(summary.byModel[0].cache, { input: 100, read: 700, write: 50 })
   assert.equal(summary.byModel[0].promptTokens, 850)
+  store.dispose()
+})
+test('summary prices billable request units instead of observed successes', (t) => {
+  const home = tempHome(t)
+  const store = createStore({ config: makeConfig(), homeDir: home, profile: 'test' })
+  const today = dayKey(Date.now())
+  const ts = new Date(`${today}T10:00:00`).getTime()
+  store.recordWebApiCall({ ts, tool: 'search', ok: true, billable: 3 })
+  store.recordWebApiCall({ ts, tool: 'search', ok: true, billable: 0 })
+  store.recordWebApiCall({ ts, tool: 'fetch', ok: false, billable: 1 })
+  const summary = store.readSummary({ from: today, to: today })
+  assert.equal(summary.webApi.search.ok, 2)
+  assert.equal(summary.webApi.search.billable, 3)
+  assert.equal(summary.webApi.fetch.failed, 1)
+  assert.equal(summary.webApi.fetch.billable, 0)
+  assert.deepEqual(summary.webApi.cost, { amount: 0.015, currency: 'CNY', priced: true })
   store.dispose()
 })

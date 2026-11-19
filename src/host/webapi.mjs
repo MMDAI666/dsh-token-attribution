@@ -24,6 +24,82 @@ export const WEB_API_TOOL_KINDS = Object.freeze({
   web_fetch: 'fetch',
 })
 
+/** Default billing interpretation when the observer is installed without config. */
+const DEFAULT_BILLING = Object.freeze({ search: 'api', fetch: 'api', countMode: 'query' })
+
+/**
+ * Count the distinct non-empty queries in one `web_search` execution.
+ *
+ * DSH accepts an array of queries and issues one provider request per query;
+ * `count` only controls returned results. A missing or malformed argument keeps
+ * the historical one-unit estimate.
+ * @param {object|null|undefined} exec - tool execution.
+ * @returns {number} distinct query count (at least 1).
+ */
+export function searchQueryCount(exec) {
+  try {
+    const queries = exec?.arguments?.queries
+    if (!Array.isArray(queries)) return 1
+    const distinct = new Set()
+    for (const query of queries) {
+      // DSH deduplicates exact strings, not trimmed strings; only use trim()
+      // to reject blank entries.
+      if (typeof query === 'string' && query.trim().length > 0) distinct.add(query)
+    }
+    return Math.max(1, distinct.size)
+  } catch {
+    return 1
+  }
+}
+
+/**
+ * Estimate the number of billable provider requests for one web tool outcome.
+ *
+ * Mirrors the DeepSeek billing guide as closely as the Host exposes it:
+ * - search: only a successful call with non-empty `sources` is billable; when
+ *   `countMode` is `query`, each distinct query is one Search API request.
+ * - fetch: only HTTP 200 with a non-empty body is billable; a non-2xx response
+ *   is a successful tool result in DSH but not a billable Fetch API request.
+ * - `search: 'server'` and `fetch: 'http'` map to modes with no per-request
+ *   DeepSeek charge and therefore contribute zero billable units.
+ * @param {'search'|'fetch'} tool - observed tool kind.
+ * @param {object|null|undefined} exec - tool execution.
+ * @param {object|null|undefined} result - tool result.
+ * @param {{search?: string, fetch?: string, countMode?: string}} [billing] - billing interpretation.
+ * @returns {number} billable request units (0 or more).
+ */
+export function billableWebApiUnits(tool, exec, result, billing = DEFAULT_BILLING) {
+  try {
+    if (result?.isError === true) return 0
+    if (tool === 'search') {
+      if (billing?.search === 'server') return 0
+      const sources = Array.isArray(result?.meta?.sources)
+        ? result.meta.sources
+        : Array.isArray(result?.value?.sources) ? result.value.sources : []
+      if (sources.length === 0) return 0
+      return billing?.countMode === 'call' ? 1 : searchQueryCount(exec)
+    }
+    if (tool === 'fetch') {
+      if (billing?.fetch === 'http') return 0
+      const statusCode = result?.value?.statusCode ?? result?.meta?.statusCode
+      if (statusCode !== 200) return 0
+      const body = result?.value?.body
+      // DSH's web_fetch output is `{kind, content}`; older/mock shapes may use
+      // a string. Enforce a non-empty body whenever the shape exposes one.
+      const content = typeof body === 'string'
+        ? body
+        : body !== null && typeof body === 'object' && typeof body.content === 'string'
+          ? body.content
+          : null
+      if (content !== null && content.trim().length === 0) return 0
+      return 1
+    }
+    return 0
+  } catch {
+    return 0
+  }
+}
+
 /**
  * A disposer that does nothing.
  * @returns {() => void} no-op disposer.
@@ -55,11 +131,12 @@ function sessionIdOf(exec) {
  *
  * @param {object} ctx - Cordis context (only `ctx.on` is required).
  * @param {object} options - install inputs.
- * @param {{recordWebApiCall?: (call: {ts: number, tool: 'search'|'fetch', ok: boolean, sessionId?: string}) => unknown}} options.store - ledger store.
+ * @param {{recordWebApiCall?: (call: {ts: number, tool: 'search'|'fetch', ok: boolean, billable?: number, sessionId?: string}) => unknown}} options.store - ledger store.
+ * @param {{search?: string, fetch?: string, countMode?: string}} [options.billing] - billing interpretation.
  * @param {(message: string) => void} [options.diag] - diagnostic sink.
  * @returns {() => void} listener disposer (idempotent, never throws).
  */
-export function installWebApiObserver(ctx, { store, diag } = {}) {
+export function installWebApiObserver(ctx, { store, billing = DEFAULT_BILLING, diag } = {}) {
   const report = (message) => {
     try {
       diag?.(message)
@@ -90,13 +167,14 @@ export function installWebApiObserver(ctx, { store, diag } = {}) {
       // truthy from the lookup object.
       if (tool !== 'search' && tool !== 'fetch') return
       if (store === null || typeof store !== 'object' || typeof store.recordWebApiCall !== 'function') return
-      // The event carries no usage/billing data; only the documented failure
-      // flag decides success, so a missing result counts as a success exactly
-      // like the host's own outcome model (`isError !== true`).
+      // The event carries no provider billing data; the documented failure flag
+      // decides observed success, while `billableWebApiUnits` applies the
+      // Search/Fetch billing rules to the optional result metadata.
       store.recordWebApiCall({
         ts: Date.now(),
         tool,
         ok: result?.isError !== true,
+        billable: billableWebApiUnits(tool, exec, result, billing),
         // Attribute the counter to the conversation that made the call; the
         // store maps a missing id to its `unknown` bucket.
         sessionId: sessionIdOf(exec),

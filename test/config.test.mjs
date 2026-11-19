@@ -8,6 +8,7 @@ import {
   DEFAULT_PRICING,
   DEFAULT_PRICING_OFF_PEAK_DAYS,
   DEFAULT_TOOL_GROUPS,
+  DEFAULT_WEB_API_BILLING,
   DEFAULT_WEB_API_PRICING,
   MAX_TOOL_GROUP_ENTRIES,
   RESTART_REQUIRED_FIELDS,
@@ -17,6 +18,7 @@ import {
   describeConfig,
   normalizeConfig,
   normalizeToolGroupName,
+  normalizeWebApiBilling,
   normalizeWebApiPricing,
 } from '../src/host/config.mjs'
 import { isValidDayKey } from '../src/host/util.mjs'
@@ -29,6 +31,7 @@ const FIELDS = [
   'pricing',
   'pricingOffPeakDays',
   'webApiPricing',
+  'webApiBilling',
   'toolGroups',
   'maxDetailRowsPerDay',
   'enableAutoRefresh',
@@ -231,6 +234,7 @@ test('invalid field values fall back to defaults with one diagnostic each', () =
     pricing: 'cheap',
     pricingOffPeakDays: 'holidays',
     webApiPricing: 'cheap',
+    webApiBilling: 'cheap',
     toolGroups: [],
     maxDetailRowsPerDay: -1,
     enableAutoRefresh: 'yes',
@@ -438,9 +442,9 @@ test('describeConfig exposes stable field metadata', () => {
   assert.match(fields.rememberLastTab.description, /last opened/)
   assert.match(fields.rememberLastTab.description, /Overview/)
   // The descriptor order and the default object order must stay in sync, and
-  // `config.get` therefore reports 13 fields.
+  // `config.get` therefore reports 14 fields.
   assert.deepEqual(Object.keys(DEFAULT_CONFIG), FIELDS)
-  assert.equal(FIELDS.length, 13)
+  assert.equal(FIELDS.length, 14)
   assert.equal(fields.pricing.default.length, 2)
   assert.deepEqual(fields.pricing.default, cloneDefaultPricing())
   assert.match(fields.pricing.description, /peak-hour/)
@@ -453,6 +457,8 @@ test('describeConfig exposes stable field metadata', () => {
   assert.match(fields.pricingOffPeakDays.description, /2026-2027/)
   assert.equal(fields.webApiPricing.type, 'object')
   assert.deepEqual(fields.webApiPricing.default, DEFAULT_WEB_API_PRICING)
+  assert.equal(fields.webApiBilling.type, 'object')
+  assert.deepEqual(fields.webApiBilling.default, DEFAULT_WEB_API_BILLING)
   assert.equal(fields.webApiPricing.editable, true)
   assert.equal(fields.webApiPricing.restartRequired, false)
   assert.match(fields.webApiPricing.description, /1000/)
@@ -695,4 +701,28 @@ test('legacy M2.1 peak-only default rows gain the official off-peak tier', () =>
   })
   assert.equal(config.pricing[2].offPeak, undefined, 'a custom peak is never rewritten')
   assert.equal(config.pricing[3].offPeak, undefined, 'a custom provider is never rewritten')
+})
+test('webApiBilling validates modes and defaults to direct APIs with query counting', () => {
+  const { config, diagnostics } = normalizeConfig({})
+  assert.deepEqual(config.webApiBilling, { search: 'api', fetch: 'api', countMode: 'query' })
+  assert.deepEqual(diagnostics, [])
+
+  const custom = normalizeConfig({
+    webApiBilling: { search: 'server', fetch: 'http', countMode: 'call' },
+  })
+  assert.deepEqual(custom.config.webApiBilling, { search: 'server', fetch: 'http', countMode: 'call' })
+  assert.deepEqual(custom.diagnostics, [])
+
+  for (const [value, field] of [
+    [{ search: 'nope' }, 'webApiBilling.search'],
+    [{ fetch: 'nope' }, 'webApiBilling.fetch'],
+    [{ countMode: 'nope' }, 'webApiBilling.countMode'],
+    ['nope', 'webApiBilling'],
+  ]) {
+    const normalized = normalizeConfig({ webApiBilling: value })
+    assert.deepEqual(normalized.config.webApiBilling, { search: 'api', fetch: 'api', countMode: 'query' })
+    assert.ok(normalized.diagnostics.some(message => message.startsWith(field)), field)
+  }
+  assert.deepEqual(normalizeWebApiBilling(undefined, []), { search: 'api', fetch: 'api', countMode: 'query' })
+  assert.deepEqual(normalizeWebApiBilling({ extra: true }, []), { search: 'api', fetch: 'api', countMode: 'query' })
 })

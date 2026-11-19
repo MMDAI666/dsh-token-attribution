@@ -222,6 +222,23 @@ export const DEFAULT_WEB_API_PRICING = Object.freeze({
 })
 
 /**
+ * Default Web API billing interpretation.
+ *
+ * `search: 'api'` and `fetch: 'api'` match DSH's direct DeepSeek Search/Fetch
+ * API providers, which charge per successful request. `search: 'server'` is
+ * the native server-side search tool (no per-search charge; its extra model
+ * turn is token-billed); `fetch: 'http'` is direct HTTP fetch (no DeepSeek
+ * Fetch API charge). `countMode: 'query'` counts one web_search call's distinct
+ * queries because each query is a separate Search API request; `call` retains
+ * the legacy one-unit-per-tool-call estimate.
+ */
+export const DEFAULT_WEB_API_BILLING = Object.freeze({
+  search: 'api',
+  fetch: 'api',
+  countMode: 'query',
+})
+
+/**
  * Complete default configuration. Callers must clone before mutating.
  *
  * `pricingOffPeakDays` defaults to the 2026-2027 official Chinese statutory
@@ -235,6 +252,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   pricing: DEFAULT_PRICING,
   pricingOffPeakDays: DEFAULT_PRICING_OFF_PEAK_DAYS,
   webApiPricing: DEFAULT_WEB_API_PRICING,
+  webApiBilling: DEFAULT_WEB_API_BILLING,
   toolGroups: DEFAULT_TOOL_GROUPS,
   maxDetailRowsPerDay: 200000,
   enableAutoRefresh: false,
@@ -255,6 +273,7 @@ const FIELD_ORDER = Object.freeze([
   'pricing',
   'pricingOffPeakDays',
   'webApiPricing',
+  'webApiBilling',
   'toolGroups',
   'maxDetailRowsPerDay',
   'enableAutoRefresh',
@@ -314,7 +333,14 @@ const FIELD_DESCRIPTORS = Object.freeze({
     default: DEFAULT_WEB_API_PRICING,
     editable: true,
     restartRequired: false,
-    description: 'Estimated CNY price per 1000 successful Web API calls: `searchPerThousand` (web_search) and `fetchPerThousand` (web_fetch), plus `currency`. The official DeepSeek Search/Fetch list price is 5 per 1000. Counts are host-observed tool-call successes and are an estimate, never a provider bill.',
+    description: 'Estimated CNY price per 1000 billable Web API requests: `searchPerThousand` (web_search) and `fetchPerThousand` (web_fetch), plus `currency`. The official DeepSeek Search/Fetch list price is 5 per 1000. Only billable outcomes count (non-empty search results, HTTP 200 fetch with a body); amounts are estimates, never a provider bill.',
+  },
+  webApiBilling: {
+    type: 'object',
+    default: DEFAULT_WEB_API_BILLING,
+    editable: true,
+    restartRequired: false,
+    description: 'How observed web tools map to DeepSeek API billing: `search` is `api` (DeepSeek Search API, per request) or `server` (native server-side search, no per-search charge); `fetch` is `api` (DeepSeek Fetch API) or `http` (direct fetch, no Fetch API charge); `countMode` is `query` (count distinct queries in one web_search call) or `call` (one per tool call).',
   },
   toolGroups: {
     type: 'object',
@@ -383,6 +409,7 @@ export function cloneDefaultConfig() {
     pricing: cloneDefaultPricing(),
     pricingOffPeakDays: [...DEFAULT_CONFIG.pricingOffPeakDays],
     webApiPricing: { ...DEFAULT_WEB_API_PRICING },
+    webApiBilling: { ...DEFAULT_WEB_API_BILLING },
     toolGroups: cloneDefaultToolGroups(),
   }
 }
@@ -405,7 +432,9 @@ export function describeConfig() {
             ? [...DEFAULT_CONFIG.pricingOffPeakDays]
             : field === 'webApiPricing'
               ? { ...DEFAULT_WEB_API_PRICING }
-              : source.default,
+              : field === 'webApiBilling'
+                ? { ...DEFAULT_WEB_API_BILLING }
+                : source.default,
     }
   }
   return descriptors
@@ -666,6 +695,42 @@ export function normalizeWebApiPricing(value, diagnostics) {
 }
 
 /**
+ * Validate the Web API billing interpretation.
+ *
+ * Each field accepts only its documented modes; an invalid value falls back to
+ * its default with one diagnostic, and a non-object value falls back to the
+ * whole default block.
+ * @param {unknown} value - raw `webApiBilling` value.
+ * @param {string[]} diagnostics - diagnostic sink.
+ * @returns {{search: 'api'|'server', fetch: 'api'|'http', countMode: 'query'|'call'}} normalized billing.
+ */
+export function normalizeWebApiBilling(value, diagnostics) {
+  const billing = { ...DEFAULT_WEB_API_BILLING }
+  if (value === undefined) return billing
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    diagnostics.push('webApiBilling: expected an object; using defaults')
+    return billing
+  }
+  const modes = {
+    search: ['api', 'server'],
+    fetch: ['api', 'http'],
+    countMode: ['query', 'call'],
+  }
+  for (const [key, allowed] of Object.entries(modes)) {
+    if (!Object.hasOwn(value, key)) continue
+    if (typeof value[key] === 'string' && allowed.includes(value[key])) {
+      billing[key] = value[key]
+    } else {
+      diagnostics.push(`webApiBilling.${key}: expected one of ${allowed.join(', ')}; using default ${DEFAULT_WEB_API_BILLING[key]}`)
+    }
+  }
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(modes, key)) diagnostics.push(`webApiBilling.${key}: unknown key ignored`)
+  }
+  return billing
+}
+
+/**
  * Validate one configured tool-group value.
  *
  * A valid group value is an array of up to `MAX_TOOL_GROUP_ENTRIES` non-empty
@@ -777,6 +842,9 @@ export function normalizeConfig(raw) {
   }
   if (Object.hasOwn(raw, 'webApiPricing')) {
     config.webApiPricing = normalizeWebApiPricing(raw.webApiPricing, diagnostics)
+  }
+  if (Object.hasOwn(raw, 'webApiBilling')) {
+    config.webApiBilling = normalizeWebApiBilling(raw.webApiBilling, diagnostics)
   }
   if (Object.hasOwn(raw, 'toolGroups')) applyToolGroups(raw.toolGroups, config.toolGroups, diagnostics)
 

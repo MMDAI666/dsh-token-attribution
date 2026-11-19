@@ -83,21 +83,27 @@ Unpriced requests are counted separately and are never assigned a fabricated cos
 
 The Host observes the outcome of every `web_search` and `web_fetch` dispatch through the global `tools/result` hook and records it in a separate per-day file, `webapi/<YYYY-MM-DD>.json`, using the host-local day bucket (the same one as `requests/` and `daily/`). These counters are deliberately outside the request JSONL and daily aggregates, so detail rebuilds and cost repricing never touch them; `retainDailyDays` prunes them.
 
-Only successful calls are billable:
+Each tool counter carries both observed calls (`ok` / `failed`) and a **billable** request count. The billable count follows the DeepSeek Search/Fetch billing rules:
+
+- **Search**: billable only when the call succeeded and the result contains at least one source. In `countMode:'query'` (default), one billable unit is recorded per distinct query in the `web_search` call (DSH sends one Search API request per query); `countMode:'call'` keeps the legacy one-unit-per-tool-call estimate. Empty results are not billable.
+- **Fetch**: billable only for HTTP 200 with a non-empty decoded body. DSH treats a non-2xx response as a successful tool result, so `isError` alone would overcount.
+- **Modes**: `webApiBilling.search:'server'` (native server-side search) and `webApiBilling.fetch:'http'` (direct HTTP fetch) record zero billable units, because neither incurs a per-request DeepSeek Search/Fetch API charge. The observed call counts remain visible.
 
 ```
-amount = search.ok / 1000 × searchPerThousand + fetch.ok / 1000 × fetchPerThousand
+amount = search.billable / 1000 × searchPerThousand
+       + fetch.billable / 1000 × fetchPerThousand
 ```
 
-The currency comes from `webApiPricing.currency`. `cost.priced` is true only when at least one successful call exists and the rates can be applied; a range with only failures (or no calls) reports `0` and `priced:false`. Failed calls are counted but never billed.
+The currency comes from `webApiPricing.currency`. `cost.priced` is true only when at least one billable unit exists; a range with only failures, empty results, or free-mode calls reports `0` and `priced:false`. Observed failed calls are counted but never billed. The card also lists the billable count and, for `server` / `http` modes, says that no separate DeepSeek web API charge applies.
 
-The Web API amount is **recomputed at read time** from the current `webApiPricing`, unlike token cost, which is stored per request. Editing the rates therefore restates the estimate for every historical range too.
+The Web API amount is **recomputed at read time** from the current `webApiPricing`, unlike token cost, which is stored per request. Editing the rates therefore restates the estimate for every historical range too. Daily files written before billable units existed fall back to their observed `ok` count, preserving the previous estimate.
 
 ### Known limits
 
-- Counts are **tool-call level**, not provider billing. One `web_search` tool call can issue one provider search per query; it is counted once here, so multi-query calls undercount provider requests.
+- The Host still cannot see the provider's own bill. A multi-query call's merged `sources` cannot tell which individual queries were non-empty, so `query` mode is an estimate; a batch that fails may still have produced billable successful queries, and those are not recoverable.
+- A fetch result without an exposed body is judged by HTTP 200; an empty-body 200 is only excluded when the body is available.
+- Native server-side search runs an auxiliary model turn; its Search API charge is zero, but the extra model tokens may not be captured by this ledger's `llm/stream` accounting.
 - A provider may bundle search into a model turn; the Host cannot see those searches at all.
-- A tool-level success cannot distinguish a useful result from an empty result or timeout that a provider might not bill.
 - Free quotas, rounding, and price changes are unknown to the Host.
 - Treat the card as an observability estimate and reconcile against the provider console when it matters.
 

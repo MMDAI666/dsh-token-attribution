@@ -99,14 +99,14 @@ test('apply wires assemble, collector, RPC, and final flush without throwing on 
     webApiListener({ name: 'read', callId: 'ignored', agent: { session: { id: 'ix-web-a' } } }, { isError: false })
     const webApiFile = path.join(home, 'token-attribution', 'data', 'plugin-test', 'webapi', `${dayKey(Date.now())}.json`)
     const webApiDay = JSON.parse(fs.readFileSync(webApiFile, 'utf8'))
-    assert.deepEqual(webApiDay.search, { ok: 1, failed: 1 })
-    assert.deepEqual(webApiDay.fetch, { ok: 1, failed: 0 })
+    assert.deepEqual(webApiDay.search, { ok: 1, failed: 1, billable: 0 })
+    assert.deepEqual(webApiDay.fetch, { ok: 1, failed: 0, billable: 0 })
     // Both observed sessions are attributed, and the agent-less call lands in
     // the `unknown` bucket; the ignored non-web tool adds nothing.
     assert.deepEqual(Object.keys(webApiDay.sessions).sort(), ['ix-web-a', 'ix-web-b', 'unknown'])
-    assert.deepEqual(webApiDay.sessions['ix-web-a'], { search: { ok: 1, failed: 0 }, fetch: { ok: 0, failed: 0 } })
-    assert.deepEqual(webApiDay.sessions['ix-web-b'], { search: { ok: 0, failed: 0 }, fetch: { ok: 1, failed: 0 } })
-    assert.deepEqual(webApiDay.sessions.unknown, { search: { ok: 0, failed: 1 }, fetch: { ok: 0, failed: 0 } })
+    assert.deepEqual(webApiDay.sessions['ix-web-a'], { search: { ok: 1, failed: 0, billable: 0 }, fetch: { ok: 0, failed: 0, billable: 0 } })
+    assert.deepEqual(webApiDay.sessions['ix-web-b'], { search: { ok: 0, failed: 0, billable: 0 }, fetch: { ok: 1, failed: 0, billable: 0 } })
+    assert.deepEqual(webApiDay.sessions.unknown, { search: { ok: 0, failed: 1, billable: 0 }, fetch: { ok: 0, failed: 0, billable: 0 } })
     assert.deepEqual(injected.deps, ['connection', 'webServer'])
 
     const assembleEntry = listeners.get('system-prompt/assemble')
@@ -181,20 +181,20 @@ test('apply wires assemble, collector, RPC, and final flush without throwing on 
 
     // The summary exposes the per-session web API rows consumed by the panel.
     const webApiBySession = summary.value.webApi.bySession
-    assert.deepEqual(summary.value.webApi.calls, { ok: 2, failed: 1, total: 3 })
+    assert.deepEqual(summary.value.webApi.calls, { ok: 2, failed: 1, total: 3, billable: 0 })
     assert.deepEqual(webApiBySession.map(row => row.sessionId), ['ix-web-a', 'unknown', 'ix-web-b'])
     assert.deepEqual(webApiBySession[0], {
       sessionId: 'ix-web-a',
-      search: { ok: 1, failed: 0, total: 1 },
-      fetch: { ok: 0, failed: 0, total: 0 },
-      calls: { ok: 1, failed: 0, total: 1 },
-      cost: { amount: 0.005, currency: 'CNY', priced: true },
+      search: { ok: 1, failed: 0, total: 1, billable: 0 },
+      fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+      calls: { ok: 1, failed: 0, total: 1, billable: 0 },
+      cost: { amount: 0, currency: 'CNY', priced: false },
     })
     assert.deepEqual(webApiBySession[1], {
       sessionId: 'unknown',
-      search: { ok: 0, failed: 1, total: 1 },
-      fetch: { ok: 0, failed: 0, total: 0 },
-      calls: { ok: 0, failed: 1, total: 1 },
+      search: { ok: 0, failed: 1, total: 1, billable: 0 },
+      fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
+      calls: { ok: 0, failed: 1, total: 1, billable: 0 },
       cost: { amount: 0, currency: 'CNY', priced: false },
     })
     assert.equal(webApiBySession[2].sessionId, 'ix-web-b')

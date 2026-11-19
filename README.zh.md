@@ -10,7 +10,7 @@
 
 - **全量调用捕获**：观察 `llm/stream`，覆盖主对话、子代理、`auto-review`、`compaction`、`session-title` 与重试 attempt，总量锚定 provider 真实 usage。
 - **归因与费用**：按调用目的、内容来源分组（含记忆/技能）、会话树、模型拆分；按北京时间自动选择高峰/空闲价，价目表可配，可补法定节假日日期。
-- **搜索/抓取监控**：统计 Host 观察到的 `web_search` / `web_fetch` 次数并估算费用，可归因到具体对话；升级前（M2.5 之前）的调用以「未归因」余量显式呈现。
+- **搜索/抓取监控**：统计 Host 观察到的 `web_search` / `web_fetch` 次数，并基于「有结果的搜索 / HTTP 200 且有正文的抓取」估算可计费请求与费用；区分 DeepSeek Search/Fetch API、服务端搜索、直接抓取三种计费口径，可归因到具体对话；升级前（M2.5 之前）的调用以「未归因」余量显式呈现。
 - **七标签页面板**：概览 / 会话 / 模型 / 来源 / 搜索 / 明细 / 设置；共享时间范围、刷新与 JSON/CSV 导出；请求明细分页；会话标题渲染时解析；会话 Tab 支持进入单会话详情（含子代理子树切换）；token 表拆分为输入（未缓存）/ 输出 / 输入（缓存）并用不同颜色区分；可选记住上次标签页。
 
 ## 快速开始
@@ -27,12 +27,13 @@
 - **导出 JSON / 导出 CSV** 导出当前区间（JSON 为聚合报告，CSV 按天一行）。
 - **会话**展开会话树；**来源**查看原始分类与工具分组明细；**搜索**查看逐会话的搜索/抓取行。
 - **明细**按每页 20 条翻页，支持 purpose/会话筛选。
-- **设置**内联编辑全部 13 个 Config 字段（齿轮直接切到该标签页）；开启**记住上次标签页**后重新打开面板会回到上次位置。
+- **设置**内联编辑全部 14 个 Config 字段（齿轮直接切到该标签页）；开启**记住上次标签页**后重新打开面板会回到上次位置。
 
 卸载使用插件管理器的 **remove bundle**；卸载不会删除账本数据。
 
 ## 最近更新
 
+- **M6** — 搜索/抓取计费对齐 DeepSeek 官方口径：只计有结果的搜索与 HTTP 200 且有正文的抓取；新增 `webApiBilling`（Search API / 服务端搜索、Fetch API / 直接抓取、按 query / 按调用计数），多 query 调用按独立 Search API 请求计数；卡片显示可计费请求数并对免费模式标注「不单独计费」。
 - **M5** — 会话 / 模型 / 明细表与按天趋势图把 token 拆成「输入（未缓存） / 输出 / 输入（缓存）」三类，使用不同颜色；补齐中文界面标签（Output、Provider 等）。
 - **M4** — 未定价请求不再只显示总数：费用卡按原因拆分（中断 / 传输失败 / 无 usage / 未配置价格 / 未知），明细 Tab 增加「只看未定价」筛选并显示每条请求的原因。
 - **M3** — 「会话」Tab 可点击进入单会话详情：默认含子代理子树、可切换仅本会话；迷你看板含会话卡、purpose、模型、内容来源、工具分组、搜索/抓取、趋势、子会话与请求明细；父/子会话可导航，切换 Tab 保留选中，范围变化重算。
@@ -47,7 +48,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [docs/configuration.md](docs/configuration.md) | 13 个 Config 字段、价格/分时/节假日/Web API 默认值、`dataDir` 迁移、需重启字段、`rememberLastTab`、旧 Host 保存守卫。 |
+| [docs/configuration.md](docs/configuration.md) | 14 个 Config 字段、价格/分时/节假日/Web API 默认值、`webApiBilling`、`dataDir` 迁移、需重启字段、`rememberLastTab`、旧 Host 保存守卫。 |
 | [docs/accounting.md](docs/accounting.md) | token 口径与 `char-v1` 估算、高峰/空闲计价、Web API 计数口径与限制、M2.5 之前的未归因行、隐私。 |
 | [docs/ui.md](docs/ui.md) | 七个标签页、共享范围/刷新/导出、会话下钻、明细分页与筛选、设置行为、会话标题、命名。 |
 | [README.md](README.md) | 中文优先的双语版（中文部分与本文相同） |
@@ -63,7 +64,7 @@ node --check index.js
 node --test --test-isolation=none "test/*.test.mjs"
 ```
 
-当前单测为 **288 个**（2026-11-16 实测；M5 收尾期间数量可能继续变化，按近似值看待）。测试使用 `node:test`、合成 fixture 与临时 `DSH_HOME`，不会读写真实 profile。在 DSH Windows 沙箱内请使用上面的 in-process runner（`--test-isolation=none`）：默认 runner 以管道 stdio 启动子进程，会报 `spawn EPERM`。
+当前单测为 **293 个**（2026-11-19 实测；M6 收尾期间数量可能继续变化，按近似值看待）。测试使用 `node:test`、合成 fixture 与临时 `DSH_HOME`，不会读写真实 profile。在 DSH Windows 沙箱内请使用上面的 in-process runner（`--test-isolation=none`）：默认 runner 以管道 stdio 启动子进程，会报 `spawn EPERM`。
 
 要求 Node.js 24+，DSH 引擎范围为 `>=0.2.1-rc.1 <0.3.0`；零运行时依赖、无构建步骤。
 
