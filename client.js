@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
       'models',
       'sources',
       'web',
+      'amount',
       'details',
       'settings',
     ])
@@ -71,6 +72,7 @@ window.__ModuleLoader__.load({
       'pricingOffPeakDays',
       'webApiPricing',
       'webApiBilling',
+      'balanceMonitor',
       'toolGroups',
       'maxDetailRowsPerDay',
       'enableAutoRefresh',
@@ -151,6 +153,11 @@ window.__ModuleLoader__.load({
       search: 'api',
       fetch: 'api',
       countMode: 'query',
+    })
+    const DEFAULT_BALANCE_MONITOR = Object.freeze({
+      enabled: true,
+      endpoint: 'https://api.deepseek.com/user/balance',
+      proxy: '',
     })
 
     // M2.2 off-peak price override: each form field carries the optional
@@ -773,6 +780,18 @@ window.__ModuleLoader__.load({
       } catch {
         return '—'
       }
+    }
+
+    /**
+     * Shift a `YYYY-MM-DD` day key by a number of local days.
+     * @param {string} day - day key.
+     * @param {number} delta - signed day offset.
+     * @returns {string} shifted day key.
+     */
+    function shiftDayKey(day, delta) {
+      const date = new Date(`${day}T12:00:00`)
+      date.setDate(date.getDate() + delta)
+      return formatDate(date.getTime())
     }
 
     /**
@@ -1864,6 +1883,7 @@ window.__ModuleLoader__.load({
           },
           estimatedRequests: countNumber(entry.estimatedRequests),
           cost: normalizeCost(entry.cost, entry.currency),
+          costByCurrency: normalizeCostMap(entry.costByCurrency),
         })
       }
       days.sort((left, right) => (left.day < right.day ? -1 : left.day > right.day ? 1 : 0))
@@ -2247,6 +2267,116 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Normalize one per-day Web API estimate (M7 amount chart).
+     * @param {unknown} raw - candidate day row.
+     * @returns {object|null} normalized day row.
+     */
+    function normalizeWebApiDay(raw) {
+      if (!isPlainObject(raw)) return null
+      const day = formatDate(raw.day)
+      if (!/^\d{4}-\d{2}-\d{2}$/u.test(day)) return null
+      const search = normalizeWebApiCount(raw.search)
+      const fetch = normalizeWebApiCount(raw.fetch)
+      const calls = isPlainObject(raw.calls)
+        ? normalizeWebApiCount(raw.calls)
+        : {
+          ok: search.ok + fetch.ok,
+          failed: search.failed + fetch.failed,
+          total: search.total + fetch.total,
+          billable: search.billable + fetch.billable,
+        }
+      return {
+        day,
+        search,
+        fetch,
+        calls,
+        cost: normalizeCost(raw.cost, raw.currency),
+      }
+    }
+
+    /**
+     * Normalize `summary.webApi.byDay`.
+     * @param {unknown} raw - raw list.
+     * @returns {Array<object>} sorted per-day rows.
+     */
+    function normalizeWebApiDays(raw) {
+      if (!Array.isArray(raw)) return []
+      const rows = raw.map(normalizeWebApiDay).filter(row => row !== null)
+      rows.sort((left, right) => (left.day < right.day ? -1 : left.day > right.day ? 1 : 0))
+      return rows
+    }
+
+    /**
+     * Normalize a balance snapshot.
+     * @param {unknown} raw - candidate.
+     * @returns {{ts: number, isAvailable: boolean, balances: Array<object>}|null} snapshot.
+     */
+    function normalizeBalanceSnapshot(raw) {
+      if (!isPlainObject(raw)) return null
+      const ts = numberOr(raw.ts, 0)
+      if (ts <= 0) return null
+      const balances = []
+      if (Array.isArray(raw.balances)) {
+        for (const entry of raw.balances) {
+          if (!isPlainObject(entry)) continue
+          const currency = typeof entry.currency === 'string' ? entry.currency.trim().toUpperCase() : ''
+          if (!/^[A-Z]{3}$/u.test(currency)) continue
+          const total = numberOr(entry.total, null)
+          if (total === null || total < 0) continue
+          balances.push({
+            currency,
+            total,
+            granted: Math.max(0, numberOr(entry.granted, 0)),
+            toppedUp: Math.max(0, numberOr(entry.toppedUp, 0)),
+          })
+        }
+      }
+      if (balances.length === 0) return null
+      return { ts, isAvailable: raw.isAvailable === true, balances }
+    }
+
+    /**
+     * Normalize one balance day.
+     * @param {unknown} raw - candidate.
+     * @returns {object|null} normalized day.
+     */
+    function normalizeBalanceDay(raw) {
+      if (!isPlainObject(raw)) return null
+      const day = formatDate(raw.day)
+      if (!/^\d{4}-\d{2}-\d{2}$/u.test(day)) return null
+      const first = normalizeBalanceSnapshot(raw.first)
+      const last = normalizeBalanceSnapshot(raw.last)
+      if (first === null || last === null) return null
+      return { day, first, last }
+    }
+
+    /**
+     * Normalize `summary.balance` (M7).
+     * @param {unknown} raw - raw balance block.
+     * @returns {{enabled: boolean, endpoint: string, status: object, current: object|null, byDay: Array<object>}} normalized block.
+     */
+    function normalizeBalance(raw) {
+      const value = isPlainObject(raw) ? raw : {}
+      const statusRaw = isPlainObject(value.status) ? value.status : {}
+      const byDay = Array.isArray(value.byDay)
+        ? value.byDay.map(normalizeBalanceDay).filter(row => row !== null).sort((left, right) => (left.day < right.day ? -1 : left.day > right.day ? 1 : 0))
+        : []
+      const current = normalizeBalanceSnapshot(value.current) ?? (byDay.length > 0 ? byDay[byDay.length - 1].last : null)
+      return {
+        enabled: value.enabled === true,
+        endpoint: typeof value.endpoint === 'string' ? value.endpoint : '',
+        status: {
+          state: typeof statusRaw.state === 'string' ? statusRaw.state : 'disabled',
+          code: typeof statusRaw.code === 'string' ? statusRaw.code : null,
+          message: typeof statusRaw.message === 'string' ? statusRaw.message : null,
+          updatedAt: numberOr(statusRaw.updatedAt, 0),
+        },
+        current,
+        byDay,
+      }
+    }
+
+    /**
      * Normalize `summary.webApi` (M2.4).
      *
      * A pre-M2.4 Host omits the field entirely; the panel then renders a
@@ -2287,6 +2417,7 @@ window.__ModuleLoader__.load({
           priced: cost.priced === true,
         },
         billing: normalizeWebApiBilling(value.billing),
+        byDay: normalizeWebApiDays(value.byDay),
         bySession: normalizeWebApiSessions(value.bySession),
         unattributed: normalizeWebApiUnattributed(value.unattributed),
       }
@@ -2374,6 +2505,7 @@ window.__ModuleLoader__.load({
         byModel,
         byDay,
         webApi: normalizeWebApi(value.webApi),
+        balance: normalizeBalance(value.balance),
         cache: {
           input: cacheInput,
           read: cacheRead,
@@ -2955,6 +3087,7 @@ window.__ModuleLoader__.load({
       const toolGroups = isPlainObject(value.toolGroups) ? value.toolGroups : DEFAULT_TOOL_GROUPS
       const webApiPricing = isPlainObject(value.webApiPricing) ? value.webApiPricing : {}
       const webApiBilling = normalizeWebApiBilling(value.webApiBilling)
+      const balanceMonitor = isPlainObject(value.balanceMonitor) ? value.balanceMonitor : {}
       return {
         dataDir: asText(value.dataDir),
         retainRequestDays: asText(value.retainRequestDays === undefined ? 30 : value.retainRequestDays),
@@ -2974,12 +3107,47 @@ window.__ModuleLoader__.load({
         webApiSearchBilling: webApiBilling.search,
         webApiFetchBilling: webApiBilling.fetch,
         webApiCountMode: webApiBilling.countMode,
+        balanceEnabled: balanceMonitor.enabled !== false,
+        balanceEndpoint: asText(balanceMonitor.endpoint === undefined
+          ? DEFAULT_BALANCE_MONITOR.endpoint
+          : balanceMonitor.endpoint),
+        balanceProxy: asText(balanceMonitor.proxy === undefined ? '' : balanceMonitor.proxy),
         toolGroupsText: safeJson(toolGroups),
         maxDetailRowsPerDay: asText(value.maxDetailRowsPerDay === undefined ? 200000 : value.maxDetailRowsPerDay),
         enableAutoRefresh: value.enableAutoRefresh === true,
         rememberLastTab: value.rememberLastTab === true,
         autoRefreshIntervalMs: asText(value.autoRefreshIntervalMs === undefined ? 30000 : value.autoRefreshIntervalMs),
         rpcChannel: asText(value.rpcChannel === undefined ? DEFAULT_CHANNEL : value.rpcChannel),
+      }
+    }
+
+    /**
+     * Whether a string is an absolute HTTP(S) URL.
+     * @param {unknown} value - candidate.
+     * @returns {boolean} true when usable.
+     */
+    function isHttpUrl(value) {
+      if (typeof value !== 'string' || value.trim() === '') return false
+      try {
+        const url = new URL(value.trim())
+        return url.protocol === 'http:' || url.protocol === 'https:'
+      } catch {
+        return false
+      }
+    }
+
+    /**
+     * Whether a string is an `http://` proxy URL (the balance proxy
+     * implementation uses a plain HTTP CONNECT tunnel).
+     * @param {unknown} value - candidate.
+     * @returns {boolean} true when usable.
+     */
+    function isHttpProxyUrl(value) {
+      if (typeof value !== 'string' || value.trim() === '') return false
+      try {
+        return new URL(value.trim()).protocol === 'http:'
+      } catch {
+        return false
       }
     }
 
@@ -3304,6 +3472,19 @@ window.__ModuleLoader__.load({
           fetch: source.webApiFetchBilling,
           countMode: source.webApiCountMode,
         })
+      }
+      if (configInfo === null || configInfo === undefined || configFieldSupported(configInfo, 'balanceMonitor')) {
+        const endpoint = asText(source.balanceEndpoint).trim()
+        const proxy = asText(source.balanceProxy).trim()
+        if (!isHttpUrl(endpoint)) errors.push({ field: 'balanceMonitor.endpoint', code: 'balance-url' })
+        if (proxy !== '' && !isHttpProxyUrl(proxy)) errors.push({ field: 'balanceMonitor.proxy', code: 'balance-proxy-url' })
+        if (isHttpUrl(endpoint) && (proxy === '' || isHttpProxyUrl(proxy))) {
+          patch.balanceMonitor = {
+            enabled: source.balanceEnabled === true,
+            endpoint,
+            proxy,
+          }
+        }
       }
 
       const toolGroupsResult = validateAdvancedJson(source.toolGroupsText)
@@ -3701,6 +3882,7 @@ window.__ModuleLoader__.load({
         'tab.models': 'Models',
         'tab.sources': 'Sources',
         'tab.web': 'Search',
+        'tab.amount': 'Amount',
         'tab.details': 'Details',
         'tab.settings': 'Settings',
 
@@ -4019,6 +4201,47 @@ window.__ModuleLoader__.load({
         'config.section.retention': 'Retention and limits',
         'config.section.pricing': 'Price table',
         'config.section.webApi': 'Search & fetch estimate',
+        'amount.title': 'Amount trend',
+        'amount.hint': 'Actual daily balance change vs estimated token + search/fetch cost',
+        'amount.hintCompact': 'Daily balance change or estimated cost, with model requests',
+        'amount.actual': 'Actual',
+        'amount.estimate': 'Estimate',
+        'amount.modeLabel': 'Amount mode',
+        'amount.currency': 'Currency',
+        'amount.requests': 'Requests',
+        'amount.card': 'DeepSeek balance',
+        'amount.noBalance': '—',
+        'amount.balanceValue': '{amount} {currency}',
+        'amount.balanceLine': '{currency} {amount}',
+        'amount.changeLine': '{currency} {amount} {direction}',
+        'amount.spend': 'spent',
+        'amount.topUp': 'top-up',
+        'amount.changeUnavailable': '{currency} change unavailable',
+        'amount.accountHint': 'Account-wide; includes top-ups and grants',
+        'amount.asOf': 'As of {time}',
+        'amount.never': 'never',
+        'amount.statusOk': 'Balance is current',
+        'amount.statusUnconfigured': 'Balance API key is not configured',
+        'amount.statusError': 'Balance error ({code})',
+        'amount.statusDisabled': 'Balance monitoring is off',
+        'amount.statusIdle': 'Waiting for the first balance sample',
+        'amount.empty': 'No amount data in this range',
+        'amount.chartAria': '{mode} amount and requests',
+        'amount.barTitle': '{day} · {mode} {amount} · {requests} requests',
+        'amount.noData': 'no data',
+        'amount.caveat': 'Actual is previous day last balance minus this day last balance; positive means the balance fell. It includes top-ups/grants and is not DSH-only spend.',
+        'amount.disabledNote': 'Balance monitoring is off; showing estimated cost only.',
+        'config.section.balance': 'DeepSeek balance',
+        'config.balanceMonitor.hint': 'Official balance API only. The Host samples hourly and when the panel refreshes; the key is reused from DEEPSEEK_API_KEY and is never stored by this plugin.',
+        'config.balanceMonitor.enabled': 'Enable balance monitoring',
+        'config.balanceMonitor.endpoint': 'Balance endpoint',
+        'config.balanceMonitor.endpointHint': 'Complete request URL, default https://api.deepseek.com/user/balance.',
+        'config.balanceMonitor.proxy': 'HTTP proxy (optional)',
+        'config.balanceMonitor.proxyHint': 'Empty means a direct request. Example http://127.0.0.1:7890.',
+        'config.balanceMonitor.proxyPlaceholder': 'Direct',
+        'config.balanceMonitor.keyHint': 'Uses the DSH DEEPSEEK_API_KEY credential; no key is stored here. The current credential may not be accepted by the configured endpoint.',
+        'config.error.balance-url': 'Enter an absolute HTTP(S) URL.',
+        'config.error.balance-proxy-url': 'Enter an http:// proxy URL or leave it empty.',
         'config.section.advanced': 'Advanced',
         'config.section.status': 'Configuration status',
         'config.readOnly': 'Read-only configuration',
@@ -4195,6 +4418,7 @@ window.__ModuleLoader__.load({
         'tab.models': '模型',
         'tab.sources': '来源',
         'tab.web': '搜索',
+        'tab.amount': '金额',
         'tab.details': '明细',
         'tab.settings': '设置',
 
@@ -4513,6 +4737,47 @@ window.__ModuleLoader__.load({
         'config.section.retention': '保留期与上限',
         'config.section.pricing': '价目表',
         'config.section.webApi': '搜索 / 抓取估算',
+        'amount.title': '金额趋势',
+        'amount.hint': '实际余额变化与预估 token + 搜索/抓取费用（按天）',
+        'amount.hintCompact': '按天的余额变化或预估费用，附模型请求数',
+        'amount.actual': '实际',
+        'amount.estimate': '预估',
+        'amount.modeLabel': '金额模式',
+        'amount.currency': '币种',
+        'amount.requests': '请求数',
+        'amount.card': 'DeepSeek 余额',
+        'amount.noBalance': '—',
+        'amount.balanceValue': '{amount} {currency}',
+        'amount.balanceLine': '{currency} {amount}',
+        'amount.changeLine': '{currency} {amount} {direction}',
+        'amount.spend': '支出',
+        'amount.topUp': '充值',
+        'amount.changeUnavailable': '{currency} 变化不可用',
+        'amount.accountHint': '账户级；含充值与赠金',
+        'amount.asOf': '采样于 {time}',
+        'amount.never': '尚未采样',
+        'amount.statusOk': '余额已更新',
+        'amount.statusUnconfigured': '未配置余额 API key',
+        'amount.statusError': '余额接口错误（{code}）',
+        'amount.statusDisabled': '余额监控已关闭',
+        'amount.statusIdle': '等待第一次余额采样',
+        'amount.empty': '该范围内暂无金额数据',
+        'amount.chartAria': '{mode}金额与请求数',
+        'amount.barTitle': '{day} · {mode} {amount} · 请求 {requests}',
+        'amount.noData': '无数据',
+        'amount.caveat': '实际 = 前一日末余额 − 当日本日末余额；正数表示余额下降。含充值/赠金，不等同 DSH-only 消耗。',
+        'amount.disabledNote': '余额监控已关闭，当前只展示预估费用。',
+        'config.section.balance': 'DeepSeek 余额',
+        'config.balanceMonitor.hint': '仅调用官方余额接口；Host 每小时及面板刷新时采样；key 复用 DEEPSEEK_API_KEY，插件不保存密钥。',
+        'config.balanceMonitor.enabled': '启用余额监控',
+        'config.balanceMonitor.endpoint': '余额接口',
+        'config.balanceMonitor.endpointHint': '完整请求 URL，默认 https://api.deepseek.com/user/balance。',
+        'config.balanceMonitor.proxy': 'HTTP 代理（可选）',
+        'config.balanceMonitor.proxyHint': '留空为直连，例如 http://127.0.0.1:7890。',
+        'config.balanceMonitor.proxyPlaceholder': '直连',
+        'config.balanceMonitor.keyHint': '复用 DSH 的 DEEPSEEK_API_KEY；插件不保存密钥。当前凭证可能不被所配置 endpoint 接受。',
+        'config.error.balance-url': '请输入绝对 HTTP(S) URL。',
+        'config.error.balance-proxy-url': '请输入 http:// 代理 URL，或留空。',
         'config.section.advanced': '高级',
         'config.section.status': '配置状态',
         'config.readOnly': '只读配置',
@@ -5093,6 +5358,9 @@ window.__ModuleLoader__.load({
 
     const TREND_VIEW_WIDTH = 600
     const TREND_VIEW_HEIGHT = 96
+    const AMOUNT_VIEW_WIDTH = 600
+    const AMOUNT_COMPACT_HEIGHT = 140
+    const AMOUNT_FULL_HEIGHT = 220
 
     /**
      * Stacked per-day trend chart (prompt at the baseline, output above it).
@@ -5251,6 +5519,378 @@ window.__ModuleLoader__.load({
             })),
           ]))),
       ])
+    }
+
+    /**
+     * Currencies available in a normalized summary's balance and cost data.
+     * @param {object} summary - normalized summary.
+     * @returns {string[]} sorted currency codes (CNY first).
+     */
+    function amountCurrencies(summary) {
+      const set = new Set()
+      const balance = summary?.balance
+      if (isPlainObject(balance)) {
+        for (const snapshot of [balance.current, ...(Array.isArray(balance.byDay) ? balance.byDay.flatMap(day => [day.first, day.last]) : [])]) {
+          if (!isPlainObject(snapshot) || !Array.isArray(snapshot.balances)) continue
+          for (const entry of snapshot.balances) {
+            if (typeof entry?.currency === 'string' && entry.currency !== '') set.add(entry.currency)
+          }
+        }
+      }
+      for (const day of Array.isArray(summary?.byDay) ? summary.byDay : []) {
+        if (isPlainObject(day.cost) && typeof day.cost.currency === 'string' && day.cost.currency !== 'mixed') set.add(day.cost.currency)
+      }
+      for (const day of Array.isArray(summary?.webApi?.byDay) ? summary.webApi.byDay : []) {
+        if (isPlainObject(day.cost) && typeof day.cost.currency === 'string' && day.cost.currency !== 'mixed') set.add(day.cost.currency)
+      }
+      if (set.size === 0) set.add('CNY')
+      return [...set].sort((left, right) => (left === 'CNY' ? -1 : right === 'CNY' ? 1 : left.localeCompare(right)))
+    }
+
+    /**
+     * Read one day's cost in a currency, including split-currency rows.
+     * @param {object} row - normalized day row.
+     * @param {string} currency - selected currency.
+     * @returns {number|null} amount.
+     */
+    function amountCostInCurrency(row, currency) {
+      if (isPlainObject(row?.cost) && row.cost.currency === currency) return Number(row.cost.amount)
+      const split = isPlainObject(row?.costByCurrency) ? row.costByCurrency[currency] : undefined
+      return isPlainObject(split) ? Number(split.amount) : null
+    }
+
+    /**
+     * Build the amount/request chart geometry.
+     *
+     * Actual mode uses the raw daily balance change (`previous calendar day
+     * last - current day last`), so a positive bar means the balance fell. It
+     * requires the immediately preceding day; a gap leaves the day empty
+     * instead of attributing multiple days to one bar. Estimate mode sums the
+     * token and Web API estimates in the selected currency. The x-axis is the
+     * union of token, Web API, and balance days so account-only balance changes
+     * remain visible.
+     * @param {object} summary - normalized summary.
+     * @param {'actual'|'estimate'} mode - series mode.
+     * @param {string} currency - selected currency.
+     * @param {number} height - chart height.
+     * @returns {object} chart layout.
+     */
+    function buildAmountLayout(summary, mode, currency, height) {
+      const safeHeight = Number.isFinite(Number(height)) && Number(height) > 0 ? Number(height) : AMOUNT_COMPACT_HEIGHT
+      const tokenDays = Array.isArray(summary?.byDay) ? summary.byDay : []
+      const tokenByDay = new Map(tokenDays.map(row => [row.day, row]))
+      const webByDay = new Map((Array.isArray(summary?.webApi?.byDay) ? summary.webApi.byDay : []).map(row => [row.day, row]))
+      const balanceDays = Array.isArray(summary?.balance?.byDay) ? summary.balance.byDay : []
+      const balanceByDay = new Map(balanceDays.map(row => [row.day, row]))
+      const rangeFrom = summary?.range?.from ?? tokenDays[0]?.day ?? balanceDays[0]?.day ?? ''
+      const rangeTo = summary?.range?.to ?? tokenDays[tokenDays.length - 1]?.day ?? balanceDays[balanceDays.length - 1]?.day ?? ''
+      const dates = new Set()
+      for (const day of tokenDays) if (day.day >= rangeFrom && day.day <= rangeTo) dates.add(day.day)
+      for (const day of webByDay.keys()) if (day >= rangeFrom && day <= rangeTo) dates.add(day)
+      for (const day of balanceDays) if (day.day >= rangeFrom && day.day <= rangeTo) dates.add(day.day)
+      const orderedDays = [...dates].sort()
+      const points = []
+      let maxAbs = 0
+      let maxRequests = 0
+      for (const day of orderedDays) {
+        const tokenDay = tokenByDay.get(day)
+        const webDay = webByDay.get(day)
+        const tokenCost = amountCostInCurrency(tokenDay, currency)
+        const webCost = amountCostInCurrency(webDay, currency)
+        let value = null
+        if (mode === 'estimate') {
+          if (tokenCost !== null || webCost !== null) value = (tokenCost ?? 0) + (webCost ?? 0)
+        } else {
+          const current = balanceByDay.get(day)
+          const previous = balanceByDay.get(shiftDayKey(day, -1))
+          const currentBalance = current?.last?.balances?.find(entry => entry.currency === currency)
+          const previousBalance = previous?.last?.balances?.find(entry => entry.currency === currency)
+          if (currentBalance !== undefined && previousBalance !== undefined) {
+            value = previousBalance.total - currentBalance.total
+          }
+        }
+        const requests = countNumber(tokenDay?.requests)
+        if (value !== null) maxAbs = Math.max(maxAbs, Math.abs(value))
+        maxRequests = Math.max(maxRequests, requests)
+        points.push({
+          day,
+          label: formatDayLabel(day),
+          requests,
+          value,
+          tokenCost,
+          webCost,
+        })
+      }
+      const width = AMOUNT_VIEW_WIDTH
+      const top = 8
+      const bottom = safeHeight - 16
+      const plotHeight = Math.max(1, bottom - top)
+      const min = mode === 'actual' ? Math.min(0, ...points.map(point => point.value ?? 0)) : 0
+      const max = Math.max(0, maxAbs, 1e-9)
+      const span = max - min || 1
+      const yOf = value => top + (max - value) / span * plotHeight
+      const zeroY = yOf(0)
+      const gap = points.length > 1 ? Math.min(2, width / (points.length * 4)) : 0
+      const slotWidth = points.length > 0 ? Math.max(0, (width - gap * (points.length - 1)) / points.length) : 0
+      const barWidth = Math.min(slotWidth, 26)
+      const requestMax = Math.max(1, maxRequests)
+      const requestY = value => bottom - (value / requestMax) * plotHeight
+      for (let index = 0; index < points.length; index += 1) {
+        const point = points[index]
+        point.x = index * (slotWidth + gap) + (slotWidth - barWidth) / 2
+        point.barWidth = barWidth
+        point.barY = point.value === null ? zeroY : Math.min(zeroY, yOf(point.value))
+        point.barHeight = point.value === null ? 0 : Math.abs(yOf(point.value) - zeroY)
+        point.requestY = requestY(point.requests)
+      }
+      return {
+        width,
+        height: safeHeight,
+        top,
+        bottom,
+        zeroY,
+        points,
+        maxRequests,
+        ticks: points.length <= 5
+          ? points.map((_point, index) => index)
+          : [0, Math.round((points.length - 1) / 4), Math.round((points.length - 1) / 2), Math.round((points.length - 1) * 3 / 4), points.length - 1],
+      }
+    }
+
+    /**
+     * Build the current balance card model.
+     * @param {(key: string, params?: object) => string} t - translator.
+     * @param {object} balance - normalized balance block.
+     * @returns {object} MetricCard props.
+     */
+    function balanceCardModel(t, balance) {
+      const current = Array.isArray(balance?.current?.balances) ? balance.current.balances : []
+      const latestDay = Array.isArray(balance?.byDay) && balance.byDay.length > 0 ? balance.byDay[balance.byDay.length - 1] : null
+      const previousDay = latestDay === null
+        ? null
+        : balance.byDay.find(entry => entry.day === shiftDayKey(latestDay.day, -1)) ?? null
+      const changeLines = current.map(entry => {
+        const previous = previousDay?.last?.balances?.find(item => item.currency === entry.currency)
+        if (previous === undefined) return t('amount.changeUnavailable', { currency: entry.currency })
+        const change = previous.total - entry.total
+        return t('amount.changeLine', {
+          currency: entry.currency,
+          amount: formatCostAmount(change),
+          direction: change >= 0 ? t('amount.spend') : t('amount.topUp'),
+        })
+      })
+      const status = balance?.status?.state ?? 'disabled'
+      const lines = current.map(entry => t('amount.balanceLine', { currency: entry.currency, amount: formatCostAmount(entry.total) }))
+      if (changeLines.length > 0) lines.push(...changeLines)
+      lines.push(t('amount.accountHint'))
+      return {
+        key: 'balance',
+        label: t('amount.card'),
+        value: current.length > 0
+          ? t('amount.balanceValue', { amount: formatCostAmount(current[0].total), currency: current[0].currency })
+          : t('amount.noBalance'),
+        hint: t('amount.asOf', { time: latestDay?.last?.ts ? formatTime(latestDay.last.ts) : t('amount.never') }),
+        lines,
+        tone: status === 'ok' ? 'accent' : status === 'error' ? 'warning' : 'default',
+      }
+    }
+
+    /**
+     * Amount tab / overview section. Actual mode is available only while the
+     * balance monitor is enabled and has a snapshot; estimate mode always uses
+     * token + Web API daily estimates and the existing token request counts.
+     * @param {object} props - `{summary, t, compact}`.
+     * @returns {object} React element.
+     */
+    function AmountSection(props) {
+      const t = props.t
+      const summary = props.summary
+      const balance = summary.balance
+      const currencies = amountCurrencies(summary)
+      const [currency, setCurrency] = React.useState(() => currencies[0] ?? 'CNY')
+      const actualAvailable = balance.enabled && balance.current !== null && balance.byDay.length > 0
+      const [mode, setMode] = React.useState(() => (actualAvailable ? 'actual' : 'estimate'))
+      React.useEffect(() => {
+        if (!actualAvailable && mode === 'actual') setMode('estimate')
+      }, [actualAvailable, mode])
+      React.useEffect(() => {
+        if (!currencies.includes(currency)) setCurrency(currencies[0] ?? 'CNY')
+      }, [currencies.join('|'), currency])
+      const height = props.compact === true ? AMOUNT_COMPACT_HEIGHT : AMOUNT_FULL_HEIGHT
+      const layout = buildAmountLayout(summary, mode, currency, height)
+      const card = balance.enabled ? balanceCardModel(t, balance) : null
+      const status = balance.status?.state ?? 'disabled'
+      const statusText = status === 'ok'
+        ? t('amount.statusOk')
+        : status === 'unconfigured'
+          ? t('amount.statusUnconfigured')
+          : status === 'error'
+            ? t('amount.statusError', { code: balance.status?.code ?? '' })
+            : status === 'disabled' ? t('amount.statusDisabled') : t('amount.statusIdle')
+      const controls = h('div', {
+        key: 'controls',
+        style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, minWidth: 0 },
+      }, [
+        h('div', {
+          key: 'modes',
+          role: 'group',
+          'aria-label': t('amount.modeLabel'),
+          style: { display: 'inline-flex', gap: 4 },
+        }, [
+          h('button', {
+            key: 'actual',
+            type: 'button',
+            disabled: !actualAvailable,
+            'aria-pressed': mode === 'actual',
+            onClick: () => setMode('actual'),
+            style: buttonStyle(mode === 'actual' ? 'primary' : 'ghost'),
+          }, t('amount.actual')),
+          h('button', {
+            key: 'estimate',
+            type: 'button',
+            'aria-pressed': mode === 'estimate',
+            onClick: () => setMode('estimate'),
+            style: buttonStyle(mode === 'estimate' ? 'primary' : 'ghost'),
+          }, t('amount.estimate')),
+        ]),
+        h('select', {
+          key: 'currency',
+          'aria-label': t('amount.currency'),
+          value: currency,
+          onChange: event => setCurrency(event.target.value),
+          style: { ...INPUT_STYLE, width: 'auto', minWidth: 72 },
+        }, currencies.map(code => h('option', { key: code, value: code }, code))),
+      ])
+      return h('section', {
+        'data-dsh-part': props.compact === true ? 'amount-compact' : 'amount-panel',
+        style: surfaceStyle({ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }),
+      }, [
+        h(SectionHeading, {
+          key: 'head',
+          title: t('amount.title'),
+          hint: props.compact === true ? t('amount.hintCompact') : t('amount.hint'),
+          action: controls,
+        }),
+        card === null ? null : h(MetricCard, { key: 'balance-card', ...card }),
+        h('p', { key: 'status', style: { ...HINT_STYLE, margin: 0 } }, statusText),
+        h('div', {
+          key: 'legend',
+          style: { display: 'flex', flexWrap: 'wrap', gap: '6px 14px', fontSize: 11, lineHeight: '16px', color: COLORS.muted },
+        }, [
+          h('span', { key: 'amount', style: { display: 'inline-flex', alignItems: 'center', gap: 5 } }, [
+            h('span', { key: 'dot', 'aria-hidden': 'true', style: { width: 8, height: 8, borderRadius: 999, background: seriesColor(mode === 'actual' ? 0 : 2) } }),
+            mode === 'actual' ? t('amount.actual') : t('amount.estimate'),
+          ]),
+          h('span', { key: 'requests', style: { display: 'inline-flex', alignItems: 'center', gap: 5 } }, [
+            h('span', { key: 'dot', 'aria-hidden': 'true', style: { width: 8, height: 8, borderRadius: 999, background: seriesColor(1) } }),
+            t('amount.requests'),
+          ]),
+        ]),
+        layout.points.length === 0 || layout.points.every(point => point.value === null && point.requests === 0)
+          ? h('p', { key: 'empty', style: { ...HINT_STYLE, margin: 0 } }, t('amount.empty'))
+          : h('div', {
+            key: 'chart',
+            style: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 },
+          }, [
+            h('svg', {
+              key: 'svg',
+              viewBox: `0 0 ${AMOUNT_VIEW_WIDTH} ${height}`,
+              preserveAspectRatio: 'none',
+              width: '100%',
+              height,
+              role: 'img',
+              'aria-label': t('amount.chartAria', { mode: mode === 'actual' ? t('amount.actual') : t('amount.estimate') }),
+              'data-dsh-part': 'amount-chart',
+              style: { display: 'block', width: '100%', height, minWidth: 0 },
+            }, [
+              h('line', {
+                key: 'zero',
+                x1: 0,
+                x2: AMOUNT_VIEW_WIDTH,
+                y1: layout.zeroY,
+                y2: layout.zeroY,
+                stroke: COLORS.border,
+                strokeWidth: 0.5,
+              }),
+              ...layout.points.map(point => h('g', { key: point.day }, [
+                h('title', { key: 'title' }, t('amount.barTitle', {
+                  day: point.label || point.day,
+                  mode: mode === 'actual' ? t('amount.actual') : t('amount.estimate'),
+                  amount: point.value === null ? t('amount.noData') : formatCurrency(point.value, currency),
+                  requests: formatCompactTokens(point.requests),
+                })),
+                point.value === null || point.barHeight <= 0
+                  ? null
+                  : h('rect', {
+                    key: 'bar',
+                    x: point.x,
+                    y: point.barY,
+                    width: point.barWidth,
+                    height: point.barHeight,
+                    fill: seriesColor(mode === 'actual' ? 0 : 2),
+                    opacity: 0.9,
+                  }),
+              ])),
+              layout.maxRequests > 0
+                ? h('polyline', {
+                  key: 'requests',
+                  points: layout.points.map(point => `${point.x + point.barWidth / 2},${point.requestY}`).join(' '),
+                  fill: 'none',
+                  stroke: seriesColor(1),
+                  strokeWidth: 1.5,
+                  'stroke-linejoin': 'round',
+                  'stroke-linecap': 'round',
+                })
+                : null,
+              ...layout.points.map(point => h('circle', {
+                key: `request-${point.day}`,
+                cx: point.x + point.barWidth / 2,
+                cy: point.requestY,
+                r: 1.8,
+                fill: seriesColor(1),
+              })),
+            ]),
+            h('div', {
+              key: 'labels',
+              style: {
+                position: 'relative',
+                height: 14,
+                fontSize: 10,
+                lineHeight: '14px',
+                color: COLORS.muted,
+                fontVariantNumeric: 'tabular-nums',
+                minWidth: 0,
+              },
+            }, layout.ticks.map(index => {
+              const ratio = (index + 0.5) / layout.points.length
+              return h('span', {
+                key: `tick-${index}`,
+                style: {
+                  position: 'absolute',
+                  left: `${ratio * 100}%`,
+                  transform: ratio < 0.06 ? 'none' : ratio > 0.94 ? 'translateX(-100%)' : 'translateX(-50%)',
+                  whiteSpace: 'nowrap',
+                },
+              }, layout.points[index].label || layout.points[index].day)
+            })),
+          ]),
+        h('p', { key: 'account-caveat', style: { ...HINT_STYLE, margin: 0 } }, t('amount.caveat')),
+        card === null
+          ? h('p', { key: 'disabled-note', style: { ...HINT_STYLE, margin: 0 } }, t('amount.disabledNote'))
+          : null,
+      ])
+    }
+
+    /**
+     * Full amount tab.
+     * @param {object} props - `{summary, t}`.
+     * @returns {object} React element.
+     */
+    function AmountTab(props) {
+      return h('div', {
+        'data-dsh-part': 'amount-tab',
+        style: { display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 },
+      }, h(AmountSection, { summary: props.summary, t: props.t }))
     }
 
     /**
@@ -7204,6 +7844,12 @@ window.__ModuleLoader__.load({
           tone: card.tone,
           valueColor: card.valueColor,
         }))),
+        h(AmountSection, {
+          key: 'amount',
+          summary,
+          t,
+          compact: true,
+        }),
         h(StackedBar, {
           key: 'purpose',
           title: t('chart.purpose.title'),
@@ -8398,6 +9044,69 @@ window.__ModuleLoader__.load({
         })),
       ])
 
+      const renderBalance = () => {
+        if (!configFieldSupported(configInfo, 'balanceMonitor')) return null
+        const endpointError = findFieldError(errors, 'balanceMonitor.endpoint')
+        const proxyError = findFieldError(errors, 'balanceMonitor.proxy')
+        return h('section', {
+          key: 'balanceMonitor',
+          style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
+        }, [
+          h(SectionHeading, {
+            key: 'heading',
+            title: t('config.section.balance'),
+            hint: t('config.balanceMonitor.hint'),
+          }),
+          h('label', {
+            key: 'enabled',
+            style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: COLORS.text },
+          }, [
+            h('input', {
+              key: 'checkbox',
+              type: 'checkbox',
+              checked: form.balanceEnabled === true,
+              disabled: !editable,
+              onChange: event => updateField('balanceEnabled', event.target.checked),
+            }),
+            t('config.balanceMonitor.enabled'),
+          ]),
+          h(FieldShell, {
+            key: 'endpoint',
+            t,
+            label: t('config.balanceMonitor.endpoint'),
+            hint: t('config.balanceMonitor.endpointHint'),
+            htmlFor: `${NAMESPACE}-balanceEndpoint`,
+            error: endpointError ? validationMessage(t, endpointError) : '',
+          }, h('input', {
+            id: `${NAMESPACE}-balanceEndpoint`,
+            type: 'url',
+            value: form.balanceEndpoint,
+            disabled: !editable,
+            spellCheck: false,
+            onChange: event => updateWebApi('balanceEndpoint', 'balanceMonitor.endpoint', event.target.value),
+            style: INPUT_STYLE,
+          })),
+          h(FieldShell, {
+            key: 'proxy',
+            t,
+            label: t('config.balanceMonitor.proxy'),
+            hint: t('config.balanceMonitor.proxyHint'),
+            htmlFor: `${NAMESPACE}-balanceProxy`,
+            error: proxyError ? validationMessage(t, proxyError) : '',
+          }, h('input', {
+            id: `${NAMESPACE}-balanceProxy`,
+            type: 'url',
+            value: form.balanceProxy,
+            disabled: !editable,
+            spellCheck: false,
+            placeholder: t('config.balanceMonitor.proxyPlaceholder'),
+            onChange: event => updateWebApi('balanceProxy', 'balanceMonitor.proxy', event.target.value),
+            style: INPUT_STYLE,
+          })),
+          h('p', { key: 'keyHint', style: { ...HINT_STYLE, margin: 0 } }, t('config.balanceMonitor.keyHint')),
+        ])
+      }
+
       const diagnostics = Array.isArray(configInfo?.diagnostics) ? configInfo.diagnostics : []
       const renderStatus = () => h('section', {
         key: 'status',
@@ -8456,6 +9165,7 @@ window.__ModuleLoader__.load({
           renderRetention(),
           renderPricing(),
           renderWebApi(),
+          renderBalance(),
           renderAdvanced(),
           renderStatus(),
         ])
@@ -9318,6 +10028,8 @@ window.__ModuleLoader__.load({
               onToggle: () => setWebApiSessionsOpen(open => !open),
             },
           })
+        } else if (activeTab === 'amount') {
+          content = h(AmountTab, { key: 'amount', summary, t })
         } else if (activeTab === 'details') {
           content = h(DetailsTab, {
             key: 'details',
@@ -9632,6 +10344,7 @@ window.__ModuleLoader__.load({
         configFieldOrder: CONFIG_FIELD_ORDER,
         defaultWebApiPricing: DEFAULT_WEB_API_PRICING,
         defaultWebApiBilling: DEFAULT_WEB_API_BILLING,
+        defaultBalanceMonitor: DEFAULT_BALANCE_MONITOR,
         numericRules: NUMERIC_RULES,
         isValidTab,
         readStoredTab,
@@ -9641,6 +10354,10 @@ window.__ModuleLoader__.load({
         nextTabId,
         formatTokens,
         formatCompactTokens,
+        amountCurrencies,
+        buildAmountLayout,
+        AmountSection,
+        AmountTab,
         formatPercent,
         formatCurrency,
         formatTime,
@@ -9724,6 +10441,8 @@ window.__ModuleLoader__.load({
           ModelsTab,
           SourcesTab,
           WebTab,
+          AmountTab,
+          AmountSection,
           DetailsTab,
           SessionDetailView,
           SessionRequestTable,

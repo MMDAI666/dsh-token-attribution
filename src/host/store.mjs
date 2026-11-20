@@ -275,6 +275,7 @@ function emptyWebApiSummary(currency, billing = { search: 'api', fetch: 'api', c
   return {
     ...emptyWebApiCounters(),
     billing: { ...billing },
+    byDay: [],
     bySession: [],
     unattributed: {
       ...emptyWebApiCounters(),
@@ -2031,17 +2032,29 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
   function readWebApi(range = {}) {
     const end = isValidDayKey(range?.to) ? range.to : dayKey(nowMs())
     const start = isValidDayKey(range?.from) ? range.from : shiftDays(end, -(requestRetention - 1))
-    const result = { ...emptyWebApiCounters(), bySession: [] }
+    const result = { ...emptyWebApiCounters(), byDay: [], bySession: [] }
     /** @type {Map<string, object>} */
     const sessionTotals = new Map()
+    /** @type {Map<string, object>} */
+    const dayTotals = new Map()
     for (const day of dayKeysBetween(start, end)) {
       const entry = loadWebApiDay(day)
       if (entry === null) continue
+      const dayCounters = emptyWebApiCounters()
       for (const tool of WEB_API_TOOLS) {
         result[tool].ok += entry[tool].ok
         result[tool].failed += entry[tool].failed
         result[tool].billable += entry[tool].billable
+        dayCounters[tool].ok = entry[tool].ok
+        dayCounters[tool].failed = entry[tool].failed
+        dayCounters[tool].total = entry[tool].ok + entry[tool].failed
+        dayCounters[tool].billable = entry[tool].billable
+        dayCounters.calls.ok += entry[tool].ok
+        dayCounters.calls.failed += entry[tool].failed
+        dayCounters.calls.billable += entry[tool].billable
       }
+      dayCounters.calls.total = dayCounters.calls.ok + dayCounters.calls.failed
+      dayTotals.set(day, dayCounters)
       for (const [sessionId, counters] of mapEntries(entry.sessions)) {
         let target = sessionTotals.get(sessionId)
         if (target === undefined) {
@@ -2055,6 +2068,15 @@ export function createStore({ ctx, config, diag, logger: _logger, homeDir, profi
         }
       }
     }
+    result.byDay = [...dayTotals.entries()]
+      .sort((left, right) => (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0))
+      .map(([day, counters]) => ({
+        day,
+        search: counters.search,
+        fetch: counters.fetch,
+        calls: counters.calls,
+        cost: webApiCost(counters),
+      }))
     for (const tool of WEB_API_TOOLS) {
       result[tool].total = result[tool].ok + result[tool].failed
       result.calls.ok += result[tool].ok

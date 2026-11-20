@@ -26,7 +26,8 @@ The panel opens on **Overview** unless `rememberLastTab` is enabled and a valid 
 | 来源 / Sources | The full content-source bar (including **自动审查 / Auto review** since M2.10), the raw category detail table, and the tool-group breakdown table. |
 | 搜索 / Search | The search & fetch summary card, the full search/fetch sessions table, and the search/fetch accounting note. Formerly labelled **Web**; M2.7 renamed the tab to **Search**. |
 | 明细 / Details | Paginated request rows for the selected range with purpose and session filters. |
-| 设置 / Settings | The inline Config editor for all 14 fields; no overlay. |
+| 金额 / Amount | Daily actual balance change or estimated token + Web API cost, with model requests. The entry stays visible when balance monitoring is disabled and then shows the estimate only. |
+| 设置 / Settings | The inline Config editor for all 15 fields; no overlay. |
 
 ### Overview
 
@@ -66,6 +67,10 @@ Since M2.7, the full Sessions/Search tables append one synthetic, muted, non-cli
 
 A session whose calls all failed still appears, with an em-dash cost (only billable requests are priced). Counts and amounts remain estimates, not provider bills; see [accounting.md](accounting.md#web-api-counts-and-estimates).
 
+### Amount and balance
+
+The **金额 / Amount** tab sits after Search. It has an actual/estimate switch and a currency selector. The chart draws amount bars (actual daily balance change or estimated token + Web API cost) and a model-request line. The Overview embeds the same chart in compact form and shows the balance card only when `balanceMonitor.enabled` is true. With monitoring disabled locally, the tab and compact chart stay available in estimate mode, while the balance card and actual mode are absent. Balance is official-account data, not a DSH-only bill; the card and footnote state the account-wide caveat.
+
 ### Details
 
 The Details tab is the only place that calls the `requests` endpoint. It sends the visible summary bounds plus a 20-row window:
@@ -93,7 +98,7 @@ Settings is an inline tab, not the M1b/M2 slide-over: there is no backdrop or cl
 
 ## Tab bar and keyboard
 
-The tab bar uses `role="tablist"` / `role="tab"` / `aria-selected`, with horizontal overflow on narrow widths. Roving tabindex keeps only the active tab in the Tab order. `ArrowLeft` / `ArrowRight` wrap around the seven tabs; `Home` / `End` jump to the first/last. The active tab renders inside a `role="tabpanel"` labelled by its tab.
+The tab bar uses `role="tablist"` / `role="tab"` / `aria-selected`, with horizontal overflow on narrow widths. Roving tabindex keeps only the active tab in the Tab order. `ArrowLeft` / `ArrowRight` wrap around the eight tabs; `Home` / `End` jump to the first/last. The active tab renders inside a `role="tabpanel"` labelled by its tab.
 
 ## `rememberLastTab`
 

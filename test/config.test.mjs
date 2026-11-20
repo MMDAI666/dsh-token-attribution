@@ -10,6 +10,7 @@ import {
   DEFAULT_TOOL_GROUPS,
   DEFAULT_WEB_API_BILLING,
   DEFAULT_WEB_API_PRICING,
+  DEFAULT_BALANCE_MONITOR,
   MAX_TOOL_GROUP_ENTRIES,
   RESTART_REQUIRED_FIELDS,
   cloneDefaultConfig,
@@ -18,6 +19,7 @@ import {
   describeConfig,
   normalizeConfig,
   normalizeToolGroupName,
+  normalizeBalanceMonitor,
   normalizeWebApiBilling,
   normalizeWebApiPricing,
 } from '../src/host/config.mjs'
@@ -32,6 +34,7 @@ const FIELDS = [
   'pricingOffPeakDays',
   'webApiPricing',
   'webApiBilling',
+  'balanceMonitor',
   'toolGroups',
   'maxDetailRowsPerDay',
   'enableAutoRefresh',
@@ -235,6 +238,7 @@ test('invalid field values fall back to defaults with one diagnostic each', () =
     pricingOffPeakDays: 'holidays',
     webApiPricing: 'cheap',
     webApiBilling: 'cheap',
+    balanceMonitor: 'cheap',
     toolGroups: [],
     maxDetailRowsPerDay: -1,
     enableAutoRefresh: 'yes',
@@ -444,7 +448,7 @@ test('describeConfig exposes stable field metadata', () => {
   // The descriptor order and the default object order must stay in sync, and
   // `config.get` therefore reports 14 fields.
   assert.deepEqual(Object.keys(DEFAULT_CONFIG), FIELDS)
-  assert.equal(FIELDS.length, 14)
+  assert.equal(FIELDS.length, 15)
   assert.equal(fields.pricing.default.length, 2)
   assert.deepEqual(fields.pricing.default, cloneDefaultPricing())
   assert.match(fields.pricing.description, /peak-hour/)
@@ -459,6 +463,8 @@ test('describeConfig exposes stable field metadata', () => {
   assert.deepEqual(fields.webApiPricing.default, DEFAULT_WEB_API_PRICING)
   assert.equal(fields.webApiBilling.type, 'object')
   assert.deepEqual(fields.webApiBilling.default, DEFAULT_WEB_API_BILLING)
+  assert.equal(fields.balanceMonitor.type, 'object')
+  assert.deepEqual(fields.balanceMonitor.default, DEFAULT_BALANCE_MONITOR)
   assert.equal(fields.webApiPricing.editable, true)
   assert.equal(fields.webApiPricing.restartRequired, false)
   assert.match(fields.webApiPricing.description, /1000/)
@@ -725,4 +731,29 @@ test('webApiBilling validates modes and defaults to direct APIs with query count
   }
   assert.deepEqual(normalizeWebApiBilling(undefined, []), { search: 'api', fetch: 'api', countMode: 'query' })
   assert.deepEqual(normalizeWebApiBilling({ extra: true }, []), { search: 'api', fetch: 'api', countMode: 'query' })
+})
+test('balanceMonitor validates endpoint, proxy, and enable flag', () => {
+  const defaults = normalizeConfig({})
+  assert.deepEqual(defaults.config.balanceMonitor, { enabled: true, endpoint: 'https://api.deepseek.com/user/balance', proxy: '' })
+  assert.deepEqual(defaults.diagnostics, [])
+
+  const custom = normalizeConfig({ balanceMonitor: { enabled: false, endpoint: 'https://example.test/balance', proxy: 'http://127.0.0.1:7890' } })
+  assert.deepEqual(custom.config.balanceMonitor, { enabled: false, endpoint: 'https://example.test/balance', proxy: 'http://127.0.0.1:7890' })
+  assert.deepEqual(custom.diagnostics, [])
+
+  for (const [value, field] of [
+    [{ enabled: 'yes' }, 'balanceMonitor.enabled'],
+    [{ endpoint: 'not-a-url' }, 'balanceMonitor.endpoint'],
+    [{ proxy: 'socks5://127.0.0.1:1080' }, 'balanceMonitor.proxy'],
+    ['nope', 'balanceMonitor'],
+  ]) {
+    const normalized = normalizeConfig({ balanceMonitor: value })
+    assert.deepEqual(normalized.config.balanceMonitor, { enabled: true, endpoint: 'https://api.deepseek.com/user/balance', proxy: '' })
+    assert.ok(normalized.diagnostics.some(message => message.startsWith(field)), field)
+  }
+  assert.deepEqual(normalizeBalanceMonitor({ endpoint: 'https://example.test/x' }, []), {
+    enabled: true,
+    endpoint: 'https://example.test/x',
+    proxy: '',
+  })
 })

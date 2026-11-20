@@ -1834,6 +1834,22 @@ test('readWebApi aggregates an inclusive range and treats absent days as zero', 
     fetch: { ok: 1, failed: 1, total: 2, billable: 1 },
     calls: { ok: 4, failed: 1, total: 5, billable: 4 },
     // The fixture files predate the per-session map, so nothing is attributed.
+    byDay: [
+      {
+        day: day0,
+        search: { ok: 2, failed: 0, total: 2, billable: 2 },
+        fetch: { ok: 0, failed: 1, total: 1, billable: 0 },
+        calls: { ok: 2, failed: 1, total: 3, billable: 2 },
+        cost: { amount: 0.01, currency: 'CNY', priced: true },
+      },
+      {
+        day: day1,
+        search: { ok: 1, failed: 0, total: 1, billable: 1 },
+        fetch: { ok: 1, failed: 0, total: 1, billable: 1 },
+        calls: { ok: 2, failed: 0, total: 2, billable: 2 },
+        cost: { amount: 0.01, currency: 'CNY', priced: true },
+      },
+    ],
     bySession: [],
     unattributed: {
       search: { ok: 3, failed: 0, total: 3, billable: 3 },
@@ -1848,6 +1864,7 @@ test('readWebApi aggregates an inclusive range and treats absent days as zero', 
     search: { ok: 0, failed: 0, total: 0, billable: 0 },
     fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
     calls: { ok: 0, failed: 0, total: 0, billable: 0 },
+    byDay: [],
     bySession: [],
     unattributed: {
       search: { ok: 0, failed: 0, total: 0, billable: 0 },
@@ -1956,6 +1973,7 @@ test('summary.webApi adds counters and a configured-price cost estimate', (t) =>
     fetch: { ok: 0, failed: 0, total: 0, billable: 0 },
     calls: { ok: 0, failed: 0, total: 0, billable: 0 },
     billing: { search: 'api', fetch: 'api', countMode: 'query' },
+    byDay: [],
     bySession: [],
     unattributed: {
       search: { ok: 0, failed: 0, total: 0, billable: 0 },

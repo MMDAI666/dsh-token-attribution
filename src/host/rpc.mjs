@@ -250,10 +250,11 @@ export function renderExport(report, format, options = {}) {
  * @param {{normalizeConfig: Function, describeConfig: Function, cloneDefaultConfig: Function, RESTART_REQUIRED_FIELDS: readonly string[]}} options.configModule - config helpers.
  * @param {{config: object, diagnostics?: string[]}} options.configState - mutable current-config state.
  * @param {object} options.ctx - Cordis context used for `configEditor`/`fiber.entry`.
+ * @param {object} [options.balanceMonitor] - optional DeepSeek balance monitor.
  * @param {(message: string) => void} [options.diag] - diagnostic sink.
  * @returns {(endpoint: string, payload: unknown) => Promise<object>} RPC handler.
  */
-export function createRpcHandler({ store, configModule, configState, ctx, diag }) {
+export function createRpcHandler({ store, configModule, configState, ctx, diag, balanceMonitor }) {
   const report = (message) => {
     try {
       diag?.(message)
@@ -322,7 +323,24 @@ export function createRpcHandler({ store, configModule, configState, ctx, diag }
       switch (endpoint) {
         case 'summary': {
           const { from, to } = resolveRange(payload, 'summary')
-          return success(store.readSummary({ from, to }))
+          const summary = store.readSummary({ from, to })
+          if (balanceMonitor !== undefined && balanceMonitor !== null) {
+            try {
+              // Never block the core summary RPC on an external balance call:
+              // trigger the sample and return the last known snapshot now.
+              void balanceMonitor.sample({ reason: 'summary' })
+              summary.balance = balanceMonitor.read({ from, to })
+            } catch (error) {
+              report(`balance summary failed: ${error instanceof Error ? error.message : String(error)}`)
+              summary.balance = {
+                enabled: false,
+                status: { state: 'error', code: 'internal', message: null, updatedAt: nowMs() },
+                current: null,
+                byDay: [],
+              }
+            }
+          }
+          return success(summary)
         }
         case 'requests': {
           const body = objectPayload(payload, 'requests')
@@ -441,10 +459,11 @@ export function createRpcHandler({ store, configModule, configState, ctx, diag }
  * @param {object} options.store - ledger store.
  * @param {object} options.configModule - config helpers.
  * @param {{config: object, diagnostics?: string[]}} options.configState - mutable current-config state.
+ * @param {object} [options.balanceMonitor] - optional DeepSeek balance monitor.
  * @param {(message: string) => void} [options.diag] - diagnostic sink.
  * @returns {void}
  */
-export function installRpc(ctx, { store, configModule, configState, diag }) {
+export function installRpc(ctx, { store, configModule, configState, diag, balanceMonitor }) {
   const note = (message) => {
     try {
       diag?.(message)
@@ -487,7 +506,7 @@ export function installRpc(ctx, { store, configModule, configState, diag }) {
         }
         const dispose = rpc.handle(
           configState.config.rpcChannel,
-          createRpcHandler({ store, configModule, configState, ctx, diag }),
+          createRpcHandler({ store, configModule, configState, ctx, diag, balanceMonitor }),
         )
         note(`rpc: channel "${configState.config.rpcChannel}" registered`)
         return dispose

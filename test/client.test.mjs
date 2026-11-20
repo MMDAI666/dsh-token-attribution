@@ -96,7 +96,7 @@ test('module loader id and plugin shape', () => {
   ]) {
     assert.equal(typeof plugin.__test[helper], 'function', `${helper} is exported for tests`)
   }
-  assert.equal(plugin.__test.configFieldOrder.length, 14, 'the M5 Config has 14 fields')
+  assert.equal(plugin.__test.configFieldOrder.length, 15, 'the M7 Config has 15 fields')
 })
 
 test('client source requires only react', () => {
@@ -2765,7 +2765,7 @@ test('M2.6 tab shell exposes seven ARIA tabs and defaults to Overview', () => {
   const plugin = captured.factory(fakeRequire)
   const { createTranslator, components, tabIds, defaultTab, isValidTab, tabLabel } = plugin.__test
   const t = makeT26('zh')
-  assert.deepEqual([...tabIds], ['overview', 'sessions', 'models', 'sources', 'web', 'details', 'settings'])
+  assert.deepEqual([...tabIds], ['overview', 'sessions', 'models', 'sources', 'web', 'amount', 'details', 'settings'])
   assert.equal(defaultTab, 'overview')
   assert.equal(tabLabel(t, 'overview'), '概览')
   assert.equal(tabLabel(t, 'settings'), '设置')
@@ -2778,7 +2778,7 @@ test('M2.6 tab shell exposes seven ARIA tabs and defaults to Overview', () => {
   assert.equal(bar.props['aria-label'], '用量视图')
   assert.equal(bar.props.style.overflowX, 'auto', 'the tab bar scrolls horizontally on narrow widths')
   const buttons = tabButtons(bar)
-  assert.equal(buttons.length, 7, 'seven tab buttons render')
+  assert.equal(buttons.length, 8, 'eight tab buttons render')
   assert.deepEqual(buttons.map(button => button.props['data-tab']), [...tabIds])
   for (const button of buttons) {
     assert.equal(button.type, 'button')
@@ -2792,7 +2792,7 @@ test('M2.6 tab shell exposes seven ARIA tabs and defaults to Overview', () => {
   assert.equal(selected.length, 1, 'exactly one tab is selected')
   assert.equal(selected[0].props['data-tab'], 'overview', 'Overview is the default tab')
   const barText = textOfM26(bar)
-  for (const label of ['概览', '会话', '模型', '来源', '搜索', '明细', '设置']) {
+  for (const label of ['概览', '会话', '模型', '来源', '搜索', '金额', '明细', '设置']) {
     assert.ok(barText.includes(label), `tab bar renders ${label}`)
   }
   buttons.find(button => button.props['data-tab'] === 'settings').props.onClick()
@@ -2813,7 +2813,7 @@ test('M2.6 tab shell exposes seven ARIA tabs and defaults to Overview', () => {
     subscribe: () => () => {},
   }, rpc: makeRpc26() })
   const panelButtons = tabButtons(panel)
-  assert.equal(panelButtons.length, 7)
+  assert.equal(panelButtons.length, 8)
   assert.equal(panelButtons.filter(button => button.props['aria-selected'] === true).length, 1)
   assert.equal(panelButtons.find(button => button.props['aria-selected'] === true).props['data-tab'], 'overview')
   const gear = flattenM26(panel).find(node => node.props?.['data-dsh-part'] === 'settings-button')
@@ -2829,6 +2829,7 @@ test('M2.6 tab bar keyboard navigation wraps and keeps a roving tabindex', () =>
   const { components, nextTabId, tabIds } = plugin.__test
   const t = makeT26('zh')
   assert.equal(nextTabId('overview', 'ArrowRight', tabIds), 'sessions')
+  assert.equal(nextTabId('web', 'ArrowRight', tabIds), 'amount')
   assert.equal(nextTabId('details', 'ArrowRight', tabIds), 'settings')
   assert.equal(nextTabId('settings', 'ArrowRight', tabIds), 'overview', 'ArrowRight wraps')
   assert.equal(nextTabId('overview', 'ArrowLeft', tabIds), 'settings', 'ArrowLeft wraps')
@@ -2843,7 +2844,7 @@ test('M2.6 tab bar keyboard navigation wraps and keeps a roving tabindex', () =>
   const bar = components.TabBar({ t, activeTab: 'overview', onChange: value => activated.push(value) })
   assert.equal(bar.props.role, 'tablist')
   const buttons = tabButtons(bar)
-  assert.equal(buttons.length, 7)
+  assert.equal(buttons.length, 8)
   assert.ok(buttons.every(button => button.props.role === 'tab' && typeof button.props['aria-selected'] === 'boolean'))
   const first = buttons[0]
   let prevented = 0
@@ -3254,12 +3255,12 @@ test('M2.6 Settings is an inline tab and the gear targets it', () => {
     autoRefreshIntervalMs: 30000,
     rpcChannel: '/token-attribution',
   }
-  assert.equal(configFieldOrder.length, 14, 'the Config now has 14 fields')
-  assert.equal(configFieldOrder.indexOf('rememberLastTab'), 11)
+  assert.equal(configFieldOrder.length, 15, 'the Config now has 15 fields')
+  assert.equal(configFieldOrder.indexOf('rememberLastTab'), 12)
   assert.deepEqual(configFieldOrder, [
     'dataDir', 'retainRequestDays', 'retainDailyDays', 'flushIntervalMs', 'pricing',
-    'pricingOffPeakDays', 'webApiPricing', 'webApiBilling', 'toolGroups', 'maxDetailRowsPerDay',
-    'enableAutoRefresh', 'rememberLastTab', 'autoRefreshIntervalMs', 'rpcChannel',
+    'pricingOffPeakDays', 'webApiPricing', 'webApiBilling', 'balanceMonitor', 'toolGroups',
+    'maxDetailRowsPerDay', 'enableAutoRefresh', 'rememberLastTab', 'autoRefreshIntervalMs', 'rpcChannel',
   ])
   assert.deepEqual(Object.keys(numericRules), ['retainRequestDays', 'retainDailyDays', 'flushIntervalMs', 'maxDetailRowsPerDay', 'autoRefreshIntervalMs'])
   const form = formFromConfig(values)
@@ -3395,7 +3396,7 @@ test('M2.6 pre-M2.6 Host hides rememberLastTab and saves every other field', asy
     autoRefreshIntervalMs: 30000,
     rpcChannel: '/token-attribution',
   }
-  const oldFieldNames = configFieldOrder.filter(name => name !== 'rememberLastTab' && name !== 'webApiBilling')
+  const oldFieldNames = configFieldOrder.filter(name => name !== 'rememberLastTab' && name !== 'webApiBilling' && name !== 'balanceMonitor')
   const oldFields = Object.fromEntries(oldFieldNames.map(name => [name, { type: 'string' }]))
   const oldInfo = normalizeConfigInfo({ values, editable: true, restartRequiredFields: [], fields: oldFields })
   assert.equal(oldFieldNames.length, 12, 'the pre-M2.6 Host advertises its original 12 fields')
@@ -3406,6 +3407,7 @@ test('M2.6 pre-M2.6 Host hides rememberLastTab and saves every other field', asy
   assert.equal(helperPatch.ok, true)
   assert.ok(!Object.hasOwn(helperPatch.patch, 'rememberLastTab'), 'the helper omits the unsupported key')
   assert.ok(!Object.hasOwn(helperPatch.patch, 'webApiBilling'), 'the helper omits the unsupported billing key')
+  assert.ok(!Object.hasOwn(helperPatch.patch, 'balanceMonitor'), 'the helper omits the unsupported balance key')
   assert.equal(helperPatch.patch.enableAutoRefresh, false, 'every other boolean is still validated and sent')
   assert.equal(helperPatch.patch.rpcChannel, '/token-attribution')
 
@@ -3658,8 +3660,8 @@ test('M2.6 locale keys exist in both dictionaries', () => {
     assert.ok(locales.en[key].length > 0)
     assert.ok(locales.zh[key].length > 0)
   }
-  assert.deepEqual(tabIds.map(id => locales.zh[`tab.${id}`]), ['概览', '会话', '模型', '来源', '搜索', '明细', '设置'])
-  assert.deepEqual(tabIds.map(id => locales.en[`tab.${id}`]), ['Overview', 'Sessions', 'Models', 'Sources', 'Search', 'Details', 'Settings'])
+  assert.deepEqual(tabIds.map(id => locales.zh[`tab.${id}`]), ['概览', '会话', '模型', '来源', '搜索', '金额', '明细', '设置'])
+  assert.deepEqual(tabIds.map(id => locales.en[`tab.${id}`]), ['Overview', 'Sessions', 'Models', 'Sources', 'Search', 'Amount', 'Details', 'Settings'])
   assert.equal(locales.zh['details.loadMore'], '加载更多')
   assert.equal(locales.zh['toolGroup.other'], '其他·{name}')
   assert.equal(locales.zh['config.field.rememberLastTab'], '记住上次标签页')
@@ -5299,4 +5301,151 @@ test('Web API card reflects billable units and no-charge billing modes', () => {
   assert.ok(!freeText.includes('估算 0.000 CNY'), 'free-mode card does not show a zero estimate')
   assert.equal(free.webApi.billing.search, 'server')
   assert.equal(free.webApi.billing.fetch, 'http')
+})
+test('M7 amount layout uses actual balance change or token + web estimate with requests', () => {
+  const plugin = captured.factory(fakeRequire)
+  const { normalizeSummary, buildAmountLayout, amountCurrencies } = plugin.__test
+  const summary = normalizeSummary({
+    range: { from: '2026-11-17', to: '2026-11-19' },
+    byDay: [
+      { day: '2026-11-18', requests: 10, cost: { amount: 1, currency: 'CNY', priced: true } },
+      { day: '2026-11-19', requests: 20, cost: { amount: 2, currency: 'CNY', priced: true } },
+    ],
+    webApi: {
+      byDay: [{ day: '2026-11-19', cost: { amount: 0.1, currency: 'CNY', priced: true } }],
+    },
+    balance: {
+      enabled: true,
+      current: { ts: 1000, isAvailable: true, balances: [{ currency: 'CNY', total: 100, granted: 0, toppedUp: 100 }] },
+      status: { state: 'ok' },
+      byDay: [
+        { day: '2026-11-17', first: { ts: 1, balances: [{ currency: 'CNY', total: 120 }] }, last: { ts: 2, balances: [{ currency: 'CNY', total: 120 }] } },
+        { day: '2026-11-18', first: { ts: 3, balances: [{ currency: 'CNY', total: 120 }] }, last: { ts: 4, balances: [{ currency: 'CNY', total: 110 }] } },
+        { day: '2026-11-19', first: { ts: 5, balances: [{ currency: 'CNY', total: 110 }] }, last: { ts: 6, balances: [{ currency: 'CNY', total: 100 }] } },
+      ],
+    },
+  })
+  assert.deepEqual(amountCurrencies(summary), ['CNY'])
+  const actual = buildAmountLayout(summary, 'actual', 'CNY', 140)
+  assert.deepEqual(actual.points.map(point => point.value), [null, 10, 10])
+  assert.deepEqual(actual.points.map(point => point.requests), [0, 10, 20])
+  const estimate = buildAmountLayout(summary, 'estimate', 'CNY', 140)
+  assert.deepEqual(estimate.points.map(point => point.value), [null, 1, 2.1])
+  assert.equal(estimate.maxRequests, 20)
+  const usd = buildAmountLayout(summary, 'estimate', 'USD', 140)
+  assert.deepEqual(usd.points.map(point => point.value), [null, null, null])
+})
+
+test('M7 amount tab renders actual and estimate modes, requests, and disabled fallback', () => {
+  const plugin = captured.factory(fakeRequire)
+  const { normalizeSummary, createTranslator, components } = plugin.__test
+  const textOf = node => {
+    if (node === null || node === undefined || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join(' ')
+    if (typeof node === 'function') return textOf(node({}))
+    if (typeof node === 'object') {
+      if (typeof node.type === 'function') return textOf(node.type(node.props))
+      return textOf(node.children)
+    }
+    return ''
+  }
+  const t = createTranslator({
+    bind: () => key => key,
+    getSnapshot: () => ({ active: 'zh' }),
+    subscribe: () => () => {},
+  }, 'zh')
+  const base = {
+    range: { from: '2026-11-18', to: '2026-11-19' },
+    byDay: [{ day: '2026-11-19', requests: 20, cost: { amount: 2, currency: 'CNY', priced: true } }],
+    webApi: { byDay: [{ day: '2026-11-19', cost: { amount: 0.1, currency: 'CNY', priced: true } }] },
+  }
+  const enabled = normalizeSummary({
+    ...base,
+    balance: {
+      enabled: true,
+      current: { ts: 6, balances: [{ currency: 'CNY', total: 100 }] },
+      status: { state: 'ok' },
+      byDay: [
+        { day: '2026-11-18', first: { ts: 1, balances: [{ currency: 'CNY', total: 110 }] }, last: { ts: 2, balances: [{ currency: 'CNY', total: 110 }] } },
+        { day: '2026-11-19', first: { ts: 5, balances: [{ currency: 'CNY', total: 110 }] }, last: { ts: 6, balances: [{ currency: 'CNY', total: 100 }] } },
+      ],
+    },
+  })
+  const enabledText = textOf(components.AmountTab({ summary: enabled, t }))
+  for (const expected of ['金额趋势', 'DeepSeek 余额', '实际', '预估', '请求数', '100']) {
+    assert.ok(enabledText.includes(expected), `enabled amount tab renders ${expected}`)
+  }
+  const buttons = []
+  const collect = node => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) { node.forEach(collect); return }
+    if (node.type === 'button') buttons.push(node)
+    if (typeof node.type === 'function') collect(node.type(node.props))
+    else collect(node.children)
+  }
+  collect(components.AmountTab({ summary: enabled, t }))
+  assert.equal(buttons.length >= 2, true)
+
+  const disabled = normalizeSummary({ ...base, balance: { enabled: false, status: { state: 'disabled' } } })
+  const disabledText = textOf(components.AmountTab({ summary: disabled, t }))
+  assert.ok(disabledText.includes('余额监控已关闭，当前只展示预估费用'))
+  assert.ok(!disabledText.includes('DeepSeek 余额'))
+})
+test('M7 balance config validates URL/proxy and renders the settings section', () => {
+  const plugin = captured.factory(fakeRequire)
+  const { formFromConfig, configPatchFromForm, normalizeConfigInfo, defaultBalanceMonitor, createTranslator, components } = plugin.__test
+  assert.deepEqual({ ...defaultBalanceMonitor }, { enabled: true, endpoint: 'https://api.deepseek.com/user/balance', proxy: '' })
+  const defaults = formFromConfig({})
+  assert.equal(defaults.balanceEnabled, true)
+  assert.equal(defaults.balanceEndpoint, 'https://api.deepseek.com/user/balance')
+  assert.equal(defaults.balanceProxy, '')
+  assert.deepEqual(configPatchFromForm(defaults).patch.balanceMonitor, {
+    enabled: true,
+    endpoint: 'https://api.deepseek.com/user/balance',
+    proxy: '',
+  })
+  const custom = formFromConfig({ balanceMonitor: { enabled: false, endpoint: 'https://example.test/bal', proxy: 'http://127.0.0.1:7890' } })
+  assert.deepEqual(configPatchFromForm(custom).patch.balanceMonitor, {
+    enabled: false,
+    endpoint: 'https://example.test/bal',
+    proxy: 'http://127.0.0.1:7890',
+  })
+  const bad = configPatchFromForm({ ...custom, balanceEndpoint: 'not-a-url' })
+  assert.equal(bad.ok, false)
+  assert.ok(bad.errors.some(error => error.field === 'balanceMonitor.endpoint'))
+
+  const t = createTranslator({ bind: () => key => key, getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} }, 'zh')
+  const configInfo = normalizeConfigInfo({
+    values: { balanceMonitor: { enabled: false, endpoint: 'https://example.test/bal', proxy: '' } },
+    editable: true,
+    fields: { balanceMonitor: { type: 'object' } },
+  })
+  const panel = components.ConfigPanel({
+    t,
+    rpc: { async call() { return { ok: true, value: {} } }, getChannel: () => '/token-attribution', setChannel() {} },
+    configInfo,
+    configStatus: 'ready',
+    configError: null,
+    meta: null,
+    migration: null,
+    dataInfo: null,
+    onClose() {},
+    onReload() {},
+    onSaved() {},
+  })
+  const text = (() => {
+    const visit = node => {
+      if (node === null || node === undefined || typeof node === 'boolean') return ''
+      if (typeof node === 'string' || typeof node === 'number') return String(node)
+      if (Array.isArray(node)) return node.map(visit).join(' ')
+      if (typeof node === 'function') return visit(node({}))
+      if (typeof node === 'object') return typeof node.type === 'function' ? visit(node.type(node.props)) : visit(node.children)
+      return ''
+    }
+    return visit(panel)
+  })()
+  for (const expected of ['DeepSeek 余额', '启用余额监控', '余额接口', 'HTTP 代理（可选）']) {
+    assert.ok(text.includes(expected), `balance config renders ${expected}`)
+  }
 })

@@ -21,6 +21,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createAssembleCache, installAssembleObserver } from './src/host/assemble.mjs'
+import { createBalanceMonitor } from './src/host/balance.mjs'
 import { installCollector } from './src/host/collect.mjs'
 import {
   DEFAULT_CONFIG,
@@ -177,6 +178,19 @@ export function apply(ctx, rawConfig) {
     RESTART_REQUIRED_FIELDS,
   }
   const configState = { config, diagnostics: collectedDiagnostics }
+  let balanceMonitor
+  try {
+    balanceMonitor = createBalanceMonitor({
+      ctx,
+      config: config.balanceMonitor,
+      store,
+      diag,
+    })
+  } catch (error) {
+    diag(`balance monitor initialization failed: ${errorMessage(error)}`)
+    balanceMonitor = undefined
+  }
+  if (config.balanceMonitor?.enabled === false) diag('balance monitor disabled by config')
 
   // Cordis runs effect disposers in reverse registration order: registering the
   // final flush first makes it run last on unload, after the collector stopped,
@@ -191,6 +205,11 @@ export function apply(ctx, rawConfig) {
       store.dispose()
     } catch (error) {
       diag(`ledger dispose failed: ${errorMessage(error)}`)
+    }
+    try {
+      balanceMonitor?.dispose()
+    } catch (error) {
+      diag(`balance monitor dispose failed: ${errorMessage(error)}`)
     }
   })
 
@@ -208,9 +227,16 @@ export function apply(ctx, rawConfig) {
     'token-attribution-webapi-observer',
     () => installWebApiObserver(ctx, { store, billing: config.webApiBilling, diag }),
   )
+  registerEffect(
+    'token-attribution-balance-monitor',
+    () => {
+      balanceMonitor?.start()
+      return () => balanceMonitor?.dispose()
+    },
+  )
 
   try {
-    installRpc(ctx, { store, configModule, configState, diag })
+    installRpc(ctx, { store, configModule, configState, diag, balanceMonitor })
   } catch (error) {
     diag(`rpc registration failed: ${errorMessage(error)}`)
   }

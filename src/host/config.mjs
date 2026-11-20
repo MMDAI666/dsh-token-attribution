@@ -239,6 +239,18 @@ export const DEFAULT_WEB_API_BILLING = Object.freeze({
 })
 
 /**
+ * Default DeepSeek balance monitor. The endpoint is the official account
+ * balance API; `enabled: true` keeps the feature available while a profile may
+ * disable it locally. No API-key field exists: the monitor reuses the DSH
+ * `DEEPSEEK_API_KEY` credential.
+ */
+export const DEFAULT_BALANCE_MONITOR = Object.freeze({
+  enabled: true,
+  endpoint: 'https://api.deepseek.com/user/balance',
+  proxy: '',
+})
+
+/**
  * Complete default configuration. Callers must clone before mutating.
  *
  * `pricingOffPeakDays` defaults to the 2026-2027 official Chinese statutory
@@ -253,6 +265,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   pricingOffPeakDays: DEFAULT_PRICING_OFF_PEAK_DAYS,
   webApiPricing: DEFAULT_WEB_API_PRICING,
   webApiBilling: DEFAULT_WEB_API_BILLING,
+  balanceMonitor: DEFAULT_BALANCE_MONITOR,
   toolGroups: DEFAULT_TOOL_GROUPS,
   maxDetailRowsPerDay: 200000,
   enableAutoRefresh: false,
@@ -274,6 +287,7 @@ const FIELD_ORDER = Object.freeze([
   'pricingOffPeakDays',
   'webApiPricing',
   'webApiBilling',
+  'balanceMonitor',
   'toolGroups',
   'maxDetailRowsPerDay',
   'enableAutoRefresh',
@@ -341,6 +355,13 @@ const FIELD_DESCRIPTORS = Object.freeze({
     editable: true,
     restartRequired: false,
     description: 'How observed web tools map to DeepSeek API billing: `search` is `api` (DeepSeek Search API, per request) or `server` (native server-side search, no per-search charge); `fetch` is `api` (DeepSeek Fetch API) or `http` (direct fetch, no Fetch API charge); `countMode` is `query` (count distinct queries in one web_search call) or `call` (one per tool call).',
+  },
+  balanceMonitor: {
+    type: 'object',
+    default: DEFAULT_BALANCE_MONITOR,
+    editable: true,
+    restartRequired: false,
+    description: 'DeepSeek official balance monitor. `enabled` turns sampling and UI on; `endpoint` is the complete balance URL (default https://api.deepseek.com/user/balance); `proxy` is an optional HTTP proxy, empty for a direct request. The monitor reuses the DSH DEEPSEEK_API_KEY credential; the Host samples hourly and on panel refresh.',
   },
   toolGroups: {
     type: 'object',
@@ -410,6 +431,7 @@ export function cloneDefaultConfig() {
     pricingOffPeakDays: [...DEFAULT_CONFIG.pricingOffPeakDays],
     webApiPricing: { ...DEFAULT_WEB_API_PRICING },
     webApiBilling: { ...DEFAULT_WEB_API_BILLING },
+    balanceMonitor: { ...DEFAULT_BALANCE_MONITOR },
     toolGroups: cloneDefaultToolGroups(),
   }
 }
@@ -434,7 +456,9 @@ export function describeConfig() {
               ? { ...DEFAULT_WEB_API_PRICING }
               : field === 'webApiBilling'
                 ? { ...DEFAULT_WEB_API_BILLING }
-                : source.default,
+                : field === 'balanceMonitor'
+                  ? { ...DEFAULT_BALANCE_MONITOR }
+                  : source.default,
     }
   }
   return descriptors
@@ -731,6 +755,73 @@ export function normalizeWebApiBilling(value, diagnostics) {
 }
 
 /**
+ * Validate the DeepSeek balance monitor settings.
+ *
+ * The endpoint must be an absolute HTTP(S) URL. The optional proxy accepts an
+ * HTTP(S) proxy URL; an empty value means a direct request. Invalid fields fall
+ * back individually with diagnostics.
+ * @param {unknown} value - raw `balanceMonitor` value.
+ * @param {string[]} diagnostics - diagnostic sink.
+ * @returns {{enabled: boolean, endpoint: string, proxy: string}} normalized settings.
+ */
+export function normalizeBalanceMonitor(value, diagnostics) {
+  const monitor = { ...DEFAULT_BALANCE_MONITOR }
+  if (value === undefined) return monitor
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    diagnostics.push('balanceMonitor: expected an object; using defaults')
+    return monitor
+  }
+  if (Object.hasOwn(value, 'enabled')) {
+    if (typeof value.enabled === 'boolean') monitor.enabled = value.enabled
+    else diagnostics.push(`balanceMonitor.enabled: expected a boolean; using default ${DEFAULT_BALANCE_MONITOR.enabled}`)
+  }
+  if (Object.hasOwn(value, 'endpoint')) {
+    if (typeof value.endpoint === 'string' && isHttpUrl(value.endpoint.trim())) {
+      monitor.endpoint = value.endpoint.trim()
+    } else {
+      diagnostics.push(`balanceMonitor.endpoint: expected an absolute HTTP(S) URL; using default ${DEFAULT_BALANCE_MONITOR.endpoint}`)
+    }
+  }
+  if (Object.hasOwn(value, 'proxy')) {
+    const proxy = typeof value.proxy === 'string' ? value.proxy.trim() : null
+    if (proxy === '') monitor.proxy = ''
+    else if (proxy !== null && isHttpProxyUrl(proxy)) monitor.proxy = proxy
+    else diagnostics.push('balanceMonitor.proxy: expected an empty string or an http:// proxy URL; using direct connection')
+  }
+  for (const key of Object.keys(value)) {
+    if (!['enabled', 'endpoint', 'proxy'].includes(key)) diagnostics.push(`balanceMonitor.${key}: unknown key ignored`)
+  }
+  return monitor
+}
+
+/**
+ * Whether a string is an absolute HTTP(S) URL.
+ * @param {string} value - candidate.
+ * @returns {boolean} true for a usable URL.
+ */
+function isHttpUrl(value) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a string is an `http://` proxy URL.
+ * @param {string} value - candidate.
+ * @returns {boolean} true for a usable proxy URL.
+ */
+function isHttpProxyUrl(value) {
+  try {
+    return new URL(value).protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
+/**
  * Validate one configured tool-group value.
  *
  * A valid group value is an array of up to `MAX_TOOL_GROUP_ENTRIES` non-empty
@@ -845,6 +936,9 @@ export function normalizeConfig(raw) {
   }
   if (Object.hasOwn(raw, 'webApiBilling')) {
     config.webApiBilling = normalizeWebApiBilling(raw.webApiBilling, diagnostics)
+  }
+  if (Object.hasOwn(raw, 'balanceMonitor')) {
+    config.balanceMonitor = normalizeBalanceMonitor(raw.balanceMonitor, diagnostics)
   }
   if (Object.hasOwn(raw, 'toolGroups')) applyToolGroups(raw.toolGroups, config.toolGroups, diagnostics)
 

@@ -254,10 +254,11 @@ test('config.get reports editability, defaults, and field metadata', async () =>
   assert.equal(readOnly.ok, true)
   assert.equal(readOnly.value.editable, false)
   assert.deepEqual(readOnly.value.restartRequiredFields, [...RESTART_REQUIRED_FIELDS])
-  assert.equal(Object.keys(readOnly.value.fields).length, 14)
+  assert.equal(Object.keys(readOnly.value.fields).length, 15)
   assert.ok(Object.hasOwn(readOnly.value.fields, 'pricingOffPeakDays'))
   assert.ok(Object.hasOwn(readOnly.value.fields, 'webApiPricing'))
   assert.ok(Object.hasOwn(readOnly.value.fields, 'webApiBilling'))
+  assert.ok(Object.hasOwn(readOnly.value.fields, 'balanceMonitor'))
   assert.equal(readOnly.value.fields.rememberLastTab.type, 'boolean')
   assert.equal(readOnly.value.fields.rememberLastTab.default, false)
   assert.equal(readOnly.value.fields.rememberLastTab.restartRequired, false)
@@ -699,4 +700,19 @@ test('sessionDetail rejects invalid payloads as bad-request', async () => {
     assert.equal(result.error.code, 'bad-request')
   }
   assert.equal(store.calls.length, 0)
+})
+test('summary attaches the balance block and samples through the monitor', async () => {
+  const store = createFakeStore()
+  const samples = []
+  const balanceMonitor = {
+    async sample(options) { samples.push(options) },
+    read(range) { return { enabled: true, endpoint: 'https://api.deepseek.com/user/balance', status: { state: 'ok' }, current: null, byDay: [], range } },
+  }
+  const handler = createRpcHandler({ store, configModule, configState: createConfigState(), ctx: createContext(), balanceMonitor })
+  const result = await handler('summary', { range: 'today' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(samples, [{ reason: 'summary' }])
+  assert.equal(result.value.balance.enabled, true)
+  assert.equal(result.value.balance.status.state, 'ok')
+  assert.equal(Object.hasOwn(result.value, 'totals'), true)
 })

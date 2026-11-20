@@ -107,6 +107,18 @@ The Web API amount is **recomputed at read time** from the current `webApiPricin
 - Free quotas, rounding, and price changes are unknown to the Host.
 - Treat the card as an observability estimate and reconcile against the provider console when it matters.
 
+### Amount and balance (M7)
+
+`summary.byDay` carries model requests and the token-cost estimate; since M7 `summary.webApi.byDay` carries the per-day billable counters and Web API estimate. The Amount chart sums the token and Web API estimates in the selected currency for the "estimate" series, and plots model requests from `summary.byDay.requests`.
+
+The balance monitor calls the configured DeepSeek account-balance endpoint (default `https://api.deepseek.com/user/balance`) hourly and on panel refresh, using the re-resolved `DEEPSEEK_API_KEY` credential. One local-day file stores the first and last snapshot; only the last snapshot of the preceding day and the current day are needed for the "actual" series:
+
+```
+actual(day) = previous day last total - current day last total
+```
+
+A positive value means the balance fell. It is account-wide and includes top-ups, grants, and other clients; it is not DSH-only spend. Daily snapshots are retained with the same 365-day retention as daily aggregates. A missing credential, HTTP error, or network failure only changes the monitor status and never affects token accounting; the API key is never persisted by this plugin.
+
 ### Per-session attribution
 
 Since M2.5 the observer records the agent session attached to each counted call (`exec.agent`, preferring `agent.id` then `agent.session.id`). A call whose session cannot be resolved goes to the reserved `unknown` bucket.

@@ -4,7 +4,7 @@ The plugin declares no schemastery `Config`. `apply(ctx, rawConfig)` validates t
 
 ## Fields
 
-There are 14 fields. "Restart" marks fields the Host reports as restart-required after a save.
+There are 15 fields. "Restart" marks fields the Host reports as restart-required after a save.
 
 | field | type | default | restart | meaning |
 |---|---|---|---|---|
@@ -16,6 +16,7 @@ There are 14 fields. "Restart" marks fields the Host reports as restart-required
 | `pricingOffPeakDays` | string[] | 62 official 2026–2027 Chinese statutory holidays | no | All-day off-peak dates (`YYYY-MM-DD`, Asia/Shanghai). An explicit list replaces the shipped default; `[]` disables holiday pricing. |
 | `webApiPricing` | object | `{searchPerThousand:5, fetchPerThousand:5, currency:'CNY'}` | no | Estimated rate per 1,000 **billable** `web_search` / `web_fetch` requests. Only non-empty search results and HTTP 200 fetches with a body are billable. Estimates only, never a provider bill. |
 | `webApiBilling` | object | `{search:'api', fetch:'api', countMode:'query'}` | no | How observed tools map to DeepSeek billing: `search` is `api` (DeepSeek Search API) or `server` (native server-side search, no per-search charge); `fetch` is `api` (DeepSeek Fetch API) or `http` (direct HTTP fetch, no Fetch API charge); `countMode` is `query` (one Search API request per distinct query in a `web_search` call) or `call` (legacy one-per-tool-call estimate). |
+| `balanceMonitor` | object | `{enabled:true, endpoint:'https://api.deepseek.com/user/balance', proxy:''}` | no | DeepSeek official balance monitor. `enabled` controls hourly sampling and the balance UI; `endpoint` is the complete balance request URL; `proxy` is an optional HTTP proxy (empty = direct). The key is reused from `DEEPSEEK_API_KEY`; no key is stored in Config or ledger data. |
 | `toolGroups` | object | `memory`, `skill`, `agentTeams`, `files`, `shell`, `web`, `session`, `goals`, `schedule`, `subagents`, `plugins`, `browser`, `workflow` | no | Tool-name prefixes or exact names per attribution group, as arrays of up to 200 non-empty strings. Default groups are checked in the order listed; user-defined groups are appended after them and the **first matching group wins**. An additional key must be 1–32 lowercase letters, digits, or hyphens but not all digits; `other` is reserved and `agentTeams` is the legacy camelCase key. Missing groups keep their defaults, `[]` disables a group, and invalid keys/values are reported while the other groups are kept. Unmatched tools stay `other:<tool>`. |
 | `maxDetailRowsPerDay` | integer ≥ 1 | `200000` | no | Per-day detail cap. Validated and stored; detail thinning is not applied yet. |
 | `enableAutoRefresh` | boolean | `false` | no | Client-side auto refresh while the panel is open. The Host does not act on it. |
@@ -23,7 +24,7 @@ There are 14 fields. "Restart" marks fields the Host reports as restart-required
 | `autoRefreshIntervalMs` | integer 1000–3600000 | `30000` | no | Client polling interval used when `enableAutoRefresh` is on. |
 | `rpcChannel` | string | `/token-attribution` | yes | Connection RPC channel path: one segment beginning with `/`, not `/api`. Changing it requires a plugin (and page) reload. |
 
-Unknown Config keys are ignored with a diagnostic. Invalid per-entry values inside `pricing`, `pricingOffPeakDays`, `webApiPricing`, `webApiBilling`, and `toolGroups` are dropped or defaulted individually, so one malformed row does not discard a whole table. `dataDir` is trimmed; relative paths fall back to `''`.
+Unknown Config keys are ignored with a diagnostic. Invalid per-entry values inside `pricing`, `pricingOffPeakDays`, `webApiPricing`, `webApiBilling`, `balanceMonitor`, and `toolGroups` are dropped or defaulted individually, so one malformed row does not discard a whole table. `dataDir` is trimmed; relative paths fall back to `''`.
 
 ## Pricing defaults
 
@@ -97,6 +98,6 @@ The migration runs synchronously at startup, before the collector opens the ledg
 
 ## Settings tab and older Hosts
 
-The Settings tab edits all 14 fields through `config.get` / `config.set`: data directory and migration status, retention/flush/detail cap, auto refresh, `rememberLastTab`, the price table (peak plus optional off-peak fields), `pricingOffPeakDays`, `webApiPricing`, `webApiBilling`, `toolGroups` JSON, `rpcChannel`, and Host diagnostics. **Save** submits a patch; **Reload** discards edits and re-reads the Host; **Cancel** discards edits in place. Fields marked **Restart required** are reported after a successful save. If the profile provides no `configEditor` (`editable:false`), the form is disabled and the profile file must be edited instead.
+The Settings tab edits all 15 fields through `config.get` / `config.set`: data directory and migration status, retention/flush/detail cap, auto refresh, `rememberLastTab`, the price table (peak plus optional off-peak fields), `pricingOffPeakDays`, `webApiPricing`, `webApiBilling`, `balanceMonitor`, `toolGroups` JSON, `rpcChannel`, and Host diagnostics. **Save** submits a patch; **Reload** discards edits and re-reads the Host; **Cancel** discards edits in place. Fields marked **Restart required** are reported after a successful save. If the profile provides no `configEditor` (`editable:false`), the form is disabled and the profile file must be edited instead.
 
 A pre-M2.6 Host returns only the original 12 fields and rejects an unknown `rememberLastTab` key as `config-invalid`. The client detects that descriptor list, hides the switch, and omits the key from the patch, so saving against an older Host still persists every other field.
