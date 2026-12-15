@@ -61,7 +61,7 @@ window.__ModuleLoader__.load({
     const SESSION_FILTER_LIMIT = 100
     const DETAILS_FILTER_ALL = 'all'
     const UNPRICED_REASON_KEYS = Object.freeze(['aborted', 'transport', 'no-usage', 'no-price', 'other', 'unknown'])
-    const DETAILS_PURPOSES = Object.freeze(['chat', 'auto-review', 'compaction', 'session-title'])
+    const DETAILS_PURPOSES = Object.freeze(['chat', 'auto-review', 'compaction', 'session-title', 'timeline-report'])
 
     const CONFIG_FIELD_ORDER = Object.freeze([
       'dataDir',
@@ -3685,7 +3685,7 @@ window.__ModuleLoader__.load({
      */
     function purposeLabel(t, key) {
       const value = typeof key === 'string' && key.length > 0 ? key : 'chat'
-      if (value === 'chat' || value === 'auto-review' || value === 'compaction' || value === 'session-title') {
+      if (value === 'chat' || value === 'auto-review' || value === 'compaction' || value === 'session-title' || value === 'timeline-report') {
         return t(`purpose.${value}`)
       }
       return value
@@ -3954,6 +3954,7 @@ window.__ModuleLoader__.load({
         'purpose.auto-review': 'Auto review',
         'purpose.compaction': 'Compaction',
         'purpose.session-title': 'Session title',
+        'purpose.timeline-report': 'Timeline report',
         'purpose.other': 'Other',
         'purpose.unknown': 'Unknown purpose',
 
@@ -4490,6 +4491,7 @@ window.__ModuleLoader__.load({
         'purpose.auto-review': '自动审查',
         'purpose.compaction': '压缩',
         'purpose.session-title': '会话标题',
+        'purpose.timeline-report': '时间线报告',
         'purpose.other': '其他',
         'purpose.unknown': '未知目的',
 
@@ -10337,6 +10339,7 @@ window.__ModuleLoader__.load({
         DEFAULT_CHANNEL,
         PANEL_ORDER,
         tabIds: TAB_IDS,
+        detailsPurposes: DETAILS_PURPOSES,
         defaultTab: DEFAULT_TAB,
         tabStorageKey: TAB_STORAGE_KEY,
         detailsPageSize: DETAILS_PAGE_SIZE,

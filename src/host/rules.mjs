@@ -115,7 +115,9 @@ function mnemonCategory(source) {
  * Classify a user-role message by its declared source.
  *
  * Unknown producer kinds fall through to `injected:<kind>` so no content is
- * silently attributed to the human user.
+ * silently attributed to the human user. Producers that declare the semantic
+ * `form: 'notice'` are grouped with the other one-off notices regardless of
+ * whether this build knows their kind yet.
  * @param {object | undefined} source - `MessageSource` of a user-role message.
  * @returns {string} category key.
  */
@@ -128,6 +130,7 @@ export function sourceCategory(source) {
   if (kind.startsWith('dsh-mnemon') || kind.startsWith('mnemon') || kind.startsWith('memory-')) {
     return mnemonCategory(source)
   }
+  if (source?.form === 'notice') return 'injected:notices'
   return `injected:${kind}`
 }
 

@@ -79,7 +79,7 @@ The Details tab is the only place that calls the `requests` endpoint. It sends t
 { "from": "2026-11-01", "to": "2026-11-07", "limit": 20, "offset": 0, "purpose": "chat", "sessionId": "session-…", "unpricedOnly": true }
 ```
 
-- The purpose filter is all / chat / auto-review / compaction / session-title; the session filter is all plus up to 100 sessions from `summary.bySession`, labelled with the resolved title and a short id. The **只看未定价 / Unpriced only** checkbox keeps rows whose cost is not priced.
+- The purpose filter is all / chat / auto-review / compaction / session-title / timeline-report; the session filter is all plus up to 100 sessions from `summary.bySession`, labelled with the resolved title and a short id. The **只看未定价 / Unpriced only** checkbox keeps rows whose cost is not priced.
 - `purpose` and `sessionId` are omitted when the filter is `all`; `sessionId` is only sent for a concrete selection; `unpricedOnly` is sent only when checked.
 - Changing the range, purpose, session, or unpriced filter resets pagination to offset 0. **加载更多 / Load more** appends the next 20 rows until the Host's filtered `total`.
 - The table columns are time, session (resolved title, full id in the tooltip), purpose, **输入（未缓存）**, output, **输入（缓存）**, cost, and the unpriced reason (中断 / 传输失败 / 无 usage / 未配置价格 / 未知; empty for priced rows). The three token columns use the same input/output/cached colors as the session and model tables.

@@ -55,7 +55,7 @@ Developer messages are attributed only when that projection keeps them in the re
 
 ### Purposes
 
-Purpose comes from `GenerateOptions.purpose`: unset means main chat (`chat`); declared values are `auto-review`, `compaction`, and `session-title`. Purpose is read from the request, never guessed from text. Auto-review calls are captured because the Host observes `llm/stream` directly, including calls that never reach a session log. Each auto-review call re-sends the transcript; M2.10 attributes that synthetic input to `injected:auto-review` (group `auto-review`) rather than `user`.
+Purpose comes from `GenerateOptions.purpose`: unset means main chat (`chat`); declared values include `auto-review`, `compaction`, `session-title`, and `timeline-report`. Purpose is read from the request, never guessed from text. Auto-review calls are captured because the Host observes `llm/stream` directly, including calls that never reach a session log. Each auto-review call re-sends the transcript; M2.10 attributes that synthetic input to `injected:auto-review` (group `auto-review`) rather than `user`.
 
 ## Cost
 
@@ -159,7 +159,7 @@ The ledger stores only:
 - hashes (record id, pricing fingerprint, system-section match hashes);
 - `attribution_error: {name}` — never the exception message, which could embed prompt text.
 
-It stores **no** prompt text, system-prompt text, tool arguments, tool results, or session titles. System-prompt section text from `system-prompt/assemble` is kept in memory only (a bounded per-session ring buffer) to hash-match rendered system messages.
+It stores **no** prompt text, system-prompt text, tool arguments, tool results, or session titles. Structured system messages are attributed from their `source.sections` names and indexes; section text itself stays in memory. Legacy whole-prompt messages are matched against `system-prompt/assemble` snapshots kept only in memory (a bounded per-session ring buffer).
 
 Attribution follows the same privacy rule for auto-review: its synthetic user-role transcript is counted under raw category `injected:auto-review` and the **自动审查 / Auto review** group, never under 用户 / User. Only the category key and the normalized token count are persisted; the transcript itself is never written to the ledger or sent over RPC. The Host migrates records whose request detail is still retained (default 30 days); daily-only older days keep their historical `user` bucket.
 

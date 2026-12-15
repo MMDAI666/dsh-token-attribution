@@ -128,6 +128,15 @@ test('locale dictionaries have identical keys and placeholders', () => {
   }
 })
 
+test('timeline-report purpose has a localized label and a details filter option', () => {
+  const { locales, purposeLabel, detailsPurposes } = captured.factory(fakeRequire).__test
+  assert.equal(locales.en['purpose.timeline-report'], 'Timeline report')
+  assert.equal(locales.zh['purpose.timeline-report'], '时间线报告')
+  assert.ok(detailsPurposes.includes('timeline-report'))
+  assert.equal(purposeLabel(key => locales.en[key] ?? key, 'timeline-report'), 'Timeline report')
+  assert.equal(purposeLabel(key => locales.en[key] ?? key, 'unknown-purpose'), 'unknown-purpose')
+})
+
 test('formatTokens groups digits and handles boundaries', () => {
   const { formatTokens } = captured.factory(fakeRequire).__test
   assert.equal(formatTokens(0), '0')

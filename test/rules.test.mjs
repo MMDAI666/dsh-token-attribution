@@ -141,6 +141,12 @@ test('sourceCategory maps real producer kinds and falls through unknown ones', (
   ]) {
     assert.equal(sourceCategory({ kind }), 'injected:notices', kind)
   }
+  // New ContextFormed producers that only declare `form: 'notice'` join the
+  // notice bucket without needing a plugin-side kind allowlist.
+  assert.equal(sourceCategory({ kind: 'tool-goal', form: 'notice' }), 'injected:notices')
+  assert.equal(sourceCategory({ kind: 'cua-activity', form: 'notice' }), 'injected:notices')
+  assert.equal(sourceCategory({ kind: 'future-notice', form: 'notice' }), 'injected:notices')
+  assert.equal(sourceCategory({ kind: 'future-snapshot', form: 'snapshot' }), 'injected:future-snapshot')
   assert.equal(sourceCategory({ kind: 'custom-kind' }), 'injected:custom-kind')
 })
 

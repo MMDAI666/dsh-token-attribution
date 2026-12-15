@@ -282,47 +282,157 @@ function resolveAssembleMatcher(assembleSnapshot, assembleKey) {
 }
 
 /**
+ * Estimate one system-message content block. Section text is priced like
+ * `estimateSystemSections` (text only); non-text blocks fall back to their
+ * structural JSON price.
+ * @param {unknown} block - content block.
+ * @returns {number} estimated tokens.
+ */
+function systemBlockWeight(block) {
+  if (block?.type === 'text' && typeof block.text === 'string') return estimateTextTokens(block.text)
+  return block !== null && typeof block === 'object' ? estimateStructuralBlock(block) : 0
+}
+
+/**
+ * Whether a system message carries DSH's structured per-section metadata.
+ * Legacy messages without it keep the whole-prompt snapshot matcher below.
+ * @param {unknown} message - system-role message.
+ * @returns {boolean} true when `source.sections` is present.
+ */
+function hasSectionMetadata(message) {
+  return message?.source?.kind === 'system-prompt' && Array.isArray(message?.source?.sections)
+}
+
+/**
+ * Attribute one structured system message from its declared section indexes.
+ *
+ * DSH 0.3 logs system instructions as one trimmed text block per section and
+ * later system messages as incremental section updates. Each message's
+ * `source.sections` names its active sections, points at their text blocks by
+ * `contentIndex`, and lists replacement/retirement notices by `noticeIndex`.
+ * Whole-prompt supersession notices are not referenced by either index.
+ *
+ * The message's own estimate includes its role framing; section, notice, and
+ * unknown weights distribute that total so no system token is dropped. No
+ * system-prompt text is persisted — only section names and numbers.
+ *
+ * @param {object} message - structured `system-prompt` message.
+ * @param {(category: string, tokens: number) => void} add - category accumulator.
+ * @returns {{hash: string, match: 'sections', sections: Record<string, number>}} node entry.
+ */
+function attributeStructuredSystemMessage(message, add) {
+  const content = Array.isArray(message?.content) ? message.content : []
+  const states = Array.isArray(message?.source?.sections) ? message.source.sections : []
+  const reset = message?.source?.reset === true
+  /** @type {Map<number, string>} */
+  const activeByIndex = new Map()
+  /** @type {Set<number>} */
+  const noticeIndexes = new Set()
+  for (const state of states) {
+    if (state === null || typeof state !== 'object') continue
+    if (Array.isArray(state.noticeIndex)) {
+      for (const index of state.noticeIndex) {
+        if (Number.isInteger(index) && index >= 0 && index < content.length) noticeIndexes.add(index)
+      }
+    }
+    if (state.state !== 'active' || !Number.isInteger(state.contentIndex)) continue
+    if (state.contentIndex < 0 || state.contentIndex >= content.length) continue
+    if (activeByIndex.has(state.contentIndex)) continue
+    activeByIndex.set(
+      state.contentIndex,
+      typeof state.name === 'string' && state.name.length > 0 ? state.name : 'unknown',
+    )
+  }
+
+  /** @type {Map<string, number>} */
+  const weights = new Map()
+  /** @type {Map<string, string>} */
+  const activeCategories = new Map()
+  for (let index = 0; index < content.length; index += 1) {
+    const block = content[index]
+    let category
+    if (activeByIndex.has(index)) {
+      const name = activeByIndex.get(index)
+      category = systemSectionCategory(name)
+      activeCategories.set(category, name)
+    } else if (noticeIndexes.has(index)) {
+      category = 'system:superseded'
+    } else {
+      // A reset message carries the whole-prompt supersession notice as the
+      // one unreferenced text block. Without `reset`, an unreferenced block is
+      // unexpected (for example malformed metadata) and must stay unknown
+      // rather than being labelled as old instructions.
+      category = reset && block?.type === 'text' ? 'system:superseded' : 'system:unknown'
+    }
+    const weight = systemBlockWeight(block)
+    if (weight > 0) weights.set(category, (weights.get(category) ?? 0) + weight)
+  }
+
+  const text = systemTextOf(message)
+  const total = estimateSystemText(text)
+  const distributed = distributeTotal(
+    [...weights].map(([name, weight]) => ({ name, weight })),
+    total,
+  )
+  const sections = {}
+  for (const [category, name] of activeCategories) {
+    const tokens = distributed[category]
+    if (Number.isInteger(tokens) && tokens > 0) sections[name] = (sections[name] ?? 0) + tokens
+  }
+  for (const [category, tokens] of Object.entries(distributed)) add(category, tokens)
+  if (Object.keys(distributed).length === 0 && total > 0) add('system:unknown', total)
+  return { hash: sha1(text), match: 'sections', sections }
+}
+
+/**
  * Attribute all system-role messages of one request.
  *
- * The newest hash-matched system node is `active` and contributes named section
- * categories; every other system node is `superseded` (older) or `unknown`
- * (unmatched). A matched node's section estimates are integer-normalized to the
- * message's own estimate so sections and node totals agree.
+ * Structured messages (DSH 0.3 `source.sections`) are attributed by their
+ * declared section indexes. Legacy messages keep the snapshot matcher: the
+ * newest hash-matched node is `active`, older nodes are `superseded`, and
+ * unmatched nodes stay `unknown`. A matched legacy node's section estimates
+ * are integer-normalized to the message's own estimate so sections and node
+ * totals agree.
  *
  * @param {object[]} messages - system-role messages in request order.
- * @param {((text: string) => {snapshot: object, match: string} | undefined) | undefined} matcher - snapshot matcher.
+ * @param {((text: string) => {snapshot: object, match: string} | undefined) | undefined} matcher - legacy snapshot matcher.
  * @param {(category: string, tokens: number) => void} add - category accumulator.
  * @returns {object[]} `systemNodes` entries.
  */
 function attributeSystemNodes(messages, matcher, add) {
-  const entries = messages.map((message) => {
+  /** @type {object[]} */
+  const nodes = new Array(messages.length)
+  const entries = []
+  messages.forEach((message, index) => {
+    if (hasSectionMetadata(message)) {
+      nodes[index] = attributeStructuredSystemMessage(message, add)
+      return
+    }
     const text = systemTextOf(message)
-    if (text.length === 0) return { text, hash: sha1(''), match: undefined }
     let match
-    if (matcher !== undefined) {
+    if (text.length > 0 && matcher !== undefined) {
       try {
         match = matcher(text)
       } catch {
         match = undefined
       }
     }
-    return { text, hash: sha1(text), match }
+    entries.push({ index, text, hash: sha1(text), match })
   })
-  let activeIndex = -1
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    if (entries[index].match !== undefined && entries[index].text.length > 0) {
-      activeIndex = index
+  let activePosition = -1
+  for (let position = entries.length - 1; position >= 0; position -= 1) {
+    if (entries[position].match !== undefined && entries[position].text.length > 0) {
+      activePosition = position
       break
     }
   }
-  const nodes = []
-  entries.forEach((entry, index) => {
+  entries.forEach((entry, position) => {
     if (entry.text.length === 0) {
-      nodes.push({ hash: entry.hash, match: 'unknown', sections: {} })
+      nodes[entry.index] = { hash: entry.hash, match: 'unknown', sections: {} }
       return
     }
     const estimate = estimateSystemText(entry.text)
-    if (index === activeIndex) {
+    if (position === activePosition) {
       const sectionList = Array.isArray(entry.match?.snapshot?.sections) ? entry.match.snapshot.sections : []
       const weighted = sectionList
         .filter(section => Number.isFinite(section?.est) && section.est > 0)
@@ -336,19 +446,19 @@ function attributeSystemNodes(messages, matcher, add) {
       }
       if (Object.keys(sections).length === 0) {
         add('system:unknown', estimate)
-        nodes.push({ hash: entry.hash, match: 'unknown', sections: {} })
+        nodes[entry.index] = { hash: entry.hash, match: 'unknown', sections: {} }
         return
       }
-      nodes.push({ hash: entry.hash, match: 'active', sections })
+      nodes[entry.index] = { hash: entry.hash, match: 'active', sections }
       return
     }
-    const older = activeIndex >= 0 ? index < activeIndex : index < entries.length - 1
+    const older = activePosition >= 0 ? position < activePosition : position < entries.length - 1
     if (older) {
       add('system:superseded', estimate)
-      nodes.push({ hash: entry.hash, match: 'superseded', sections: {} })
+      nodes[entry.index] = { hash: entry.hash, match: 'superseded', sections: {} }
     } else {
       add('system:unknown', estimate)
-      nodes.push({ hash: entry.hash, match: 'unknown', sections: {} })
+      nodes[entry.index] = { hash: entry.hash, match: 'unknown', sections: {} }
     }
   })
   return nodes

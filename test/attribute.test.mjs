@@ -24,6 +24,13 @@ const systemMessage = text => ({
   source: { kind: 'system-prompt' },
 })
 
+const structuredSystemMessage = (blocks, sections, source = {}) => ({
+  role: 'system',
+  id: `sys-structured-${blocks.length}-${sections.length}`,
+  content: blocks.map(text => ({ type: 'text', text })),
+  source: { kind: 'system-prompt', sections, ...source },
+})
+
 const userMessage = (text, source) => ({
   role: 'user',
   id: `user-${text.length}`,
@@ -170,6 +177,189 @@ test('unmatched system nodes become unknown plus superseded without dropping tok
   assert.ok(record.categories['system:superseded'] > 0)
   assert.ok(record.categories['system:unknown'] > 0)
   assert.equal(sumCategories(record), 50)
+})
+
+test('structured system sections attribute by source.sections without an assemble snapshot', () => {
+  const record = buildRecord(base({
+    options: {
+      messages: [structuredSystemMessage(
+        ['You are DSH.', 'Memory: hello'],
+        [
+          { name: 'harness:identity', state: 'active', order: -1000, contentIndex: 0 },
+          { name: 'mnemon:memory', state: 'active', order: 100, contentIndex: 1 },
+        ],
+      )],
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      sessionId: 'sess-1',
+    },
+    usage: usage({ inputTokens: 100 }),
+  }))
+  assert.equal(record.systemNodes.length, 1)
+  assert.equal(record.systemNodes[0].match, 'sections')
+  assert.deepEqual(Object.keys(record.systemNodes[0].sections).sort(), ['harness:identity', 'mnemon:memory'])
+  assert.equal(record.categories['system:unknown'], undefined)
+  assert.ok(record.categories['system:harness:identity'] > 0)
+  assert.ok(record.categories['system:mnemon:memory'] > 0)
+  assert.equal(sumCategories(record), 100)
+})
+
+test('structured sections map by contentIndex rather than sections array order', () => {
+  const record = buildRecord(base({
+    options: {
+      messages: [structuredSystemMessage(
+        ['X'.repeat(400), 'short'],
+        [
+          { name: 'small', state: 'active', order: 1, contentIndex: 1 },
+          { name: 'big', state: 'active', order: 2, contentIndex: 0 },
+        ],
+      )],
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      sessionId: 'sess-1',
+    },
+    usage: null,
+  }))
+  assert.equal(record.systemNodes[0].match, 'sections')
+  assert.ok(record.systemNodes[0].sections.big > record.systemNodes[0].sections.small)
+  assert.ok(record.categories['system:big'] > record.categories['system:small'])
+  assert.equal(record.categories['system:unknown'], undefined)
+  assert.equal(sumCategories(record), record.promptTokens)
+})
+
+test('empty active sections and empty section metadata keep the system invariant', () => {
+  const record = buildRecord(base({
+    options: {
+      messages: [
+        structuredSystemMessage(
+          ['', 'Only real text'],
+          [
+            { name: 'empty', state: 'active', order: 0, contentIndex: 0 },
+            { name: 'real', state: 'active', order: 1, contentIndex: 1 },
+          ],
+        ),
+        structuredSystemMessage([], []),
+      ],
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      sessionId: 'sess-1',
+    },
+    usage: usage({ inputTokens: 100 }),
+  }))
+  assert.deepEqual(record.systemNodes.map(node => node.match), ['sections', 'sections'])
+  assert.ok(record.categories['system:real'] > 0)
+  assert.equal(record.categories['system:empty'], undefined)
+  assert.equal(record.categories['system:unknown'], undefined)
+  assert.deepEqual(record.systemNodes[1].sections, {})
+  assert.equal(sumCategories(record), 100)
+})
+
+test('incremental structured system messages attribute sections and notices by index', () => {
+  const record = buildRecord(base({
+    options: {
+      messages: [
+        structuredSystemMessage(
+          ['Base instructions'],
+          [{ name: 'base', state: 'active', order: 0, contentIndex: 0 }],
+        ),
+        structuredSystemMessage(
+          ['The following replaces the earlier instructions from base.', 'New base', 'Tool guidance'],
+          [
+            { name: 'base', state: 'active', order: 0, contentIndex: 1, noticeIndex: [0] },
+            { name: 'tool:web', state: 'active', order: 100, contentIndex: 2 },
+          ],
+        ),
+      ],
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      sessionId: 'sess-1',
+    },
+    usage: usage({ inputTokens: 100 }),
+  }))
+  assert.equal(record.systemNodes.length, 2)
+  assert.deepEqual(record.systemNodes.map(node => node.match), ['sections', 'sections'])
+  assert.ok(record.categories['system:base'] > 0)
+  assert.ok(record.categories['system:tool:web'] > 0)
+  assert.ok(record.categories['system:superseded'] > 0)
+  assert.equal(record.categories['system:unknown'], undefined)
+  assert.equal(sumCategories(record), 100)
+})
+
+test('structured reset and retired messages keep notices out of system:unknown', () => {
+  const record = buildRecord(base({
+    options: {
+      messages: [
+        structuredSystemMessage(
+          ['This replaces all earlier system instructions.', 'Complete prompt'],
+          [{ name: 'complete', state: 'active', order: 0, contentIndex: 1 }],
+          { reset: true, complete: true },
+        ),
+        structuredSystemMessage(
+          ['The earlier instructions from old no longer apply.'],
+          [{ name: 'old', state: 'retired', noticeIndex: [0] }],
+        ),
+      ],
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      sessionId: 'sess-1',
+    },
+    usage: usage({ inputTokens: 100 }),
+  }))
+  assert.deepEqual(record.systemNodes.map(node => node.match), ['sections', 'sections'])
+  assert.ok(record.categories['system:complete'] > 0)
+  assert.ok(record.categories['system:superseded'] > 0)
+  assert.equal(record.categories['system:unknown'], undefined)
+  assert.deepEqual(record.systemNodes[1].sections, {})
+  assert.equal(sumCategories(record), 100)
+})
+
+test('malformed structured system metadata never drops tokens or throws', () => {
+  const record = buildRecord(base({
+    options: {
+      messages: [structuredSystemMessage(
+        ['Visible block'],
+        [
+          { name: 'bad', state: 'active', order: 0, contentIndex: 9 },
+          { name: 'negative', state: 'active', contentIndex: -1 },
+          { name: 'retired', state: 'retired', noticeIndex: [5] },
+        ],
+      )],
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      sessionId: 'sess-1',
+    },
+    usage: usage({ inputTokens: 50 }),
+  }))
+  assert.equal(record.systemNodes[0].match, 'sections')
+  assert.deepEqual(record.systemNodes[0].sections, {})
+  assert.ok(record.categories['system:unknown'] > 0)
+  assert.equal(record.categories['system:superseded'], undefined)
+  assert.equal(sumCategories(record), 50)
+})
+
+test('legacy matched and structured system messages coexist in one request', () => {
+  const snapshot = { id: 1, sections: [{ name: 'legacy', est: 10, text: 'Legacy system prompt' }] }
+  const record = buildRecord(base({
+    options: {
+      messages: [
+        systemMessage('Legacy system prompt'),
+        structuredSystemMessage(
+          ['Structured section text'],
+          [{ name: 'current', state: 'active', order: 0, contentIndex: 0 }],
+        ),
+      ],
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      sessionId: 'sess-1',
+    },
+    usage: usage({ inputTokens: 100 }),
+    assembleSnapshot: { matchSystemText: () => ({ snapshot, match: 'hash' }) },
+  }))
+  assert.deepEqual(record.systemNodes.map(node => node.match), ['active', 'sections'])
+  assert.ok(record.categories['system:legacy'] > 0)
+  assert.ok(record.categories['system:current'] > 0)
+  assert.equal(record.categories['system:unknown'], undefined)
+  assert.equal(sumCategories(record), 100)
 })
 
 test('assistant blocks, tool-result name mapping, and injected user sources classify', () => {

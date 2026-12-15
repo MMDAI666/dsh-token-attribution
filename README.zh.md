@@ -8,7 +8,7 @@
 
 ## 功能
 
-- **全量调用捕获**：观察 `llm/stream`，覆盖主对话、子代理、`auto-review`、`compaction`、`session-title` 与重试 attempt，总量锚定 provider 真实 usage。
+- **全量调用捕获**：观察 `llm/stream`，覆盖主对话、子代理、`auto-review`、`compaction`、`session-title`、`timeline-report` 与重试 attempt，总量锚定 provider 真实 usage。
 - **归因与费用**：按调用目的、内容来源分组（含记忆/技能）、会话树、模型拆分；按北京时间自动选择高峰/空闲价，价目表可配，可补法定节假日日期。
 - **搜索/抓取监控**：统计 Host 观察到的 `web_search` / `web_fetch` 次数，并基于「有结果的搜索 / HTTP 200 且有正文的抓取」估算可计费请求与费用；区分 DeepSeek Search/Fetch API、服务端搜索、直接抓取三种计费口径，可归因到具体对话；升级前（M2.5 之前）的调用以「未归因」余量显式呈现。
 - **金额与余额**：接入 DeepSeek 官方余额接口（endpoint 可配、复用 `DEEPSEEK_API_KEY`、可关）；新增「金额」趋势：实际每日余额变化 / 预估 token + Web API 费用切换、分币种、模型请求数折线；Host 每小时与面板刷新采样，按日保存快照。
@@ -66,9 +66,9 @@ node --check index.js
 node --test --test-isolation=none "test/*.test.mjs"
 ```
 
-当前单测为 **305 个**（2026-11-20 实测；M7 收尾期间数量可能继续变化，按近似值看待）。测试使用 `node:test`、合成 fixture 与临时 `DSH_HOME`，不会读写真实 profile。在 DSH Windows 沙箱内请使用上面的 in-process runner（`--test-isolation=none`）：默认 runner 以管道 stdio 启动子进程，会报 `spawn EPERM`。
+当前单测为 **313 个**（2026-12-15 实测）。测试使用 `node:test`、合成 fixture 与临时 `DSH_HOME`，不会读写真实 profile。在 DSH Windows 沙箱内请使用上面的 in-process runner（`--test-isolation=none`）：默认 runner 以管道 stdio 启动子进程，会报 `spawn EPERM`。
 
-要求 Node.js 24+，DSH 引擎范围为 `>=0.2.1-rc.1 <0.3.0`；零运行时依赖、无构建步骤。
+要求 Node.js 24+，DSH 引擎范围为 `^0.3.0-rc.2`；零运行时依赖、无构建步骤。
 
 ## 状态与许可证
 
